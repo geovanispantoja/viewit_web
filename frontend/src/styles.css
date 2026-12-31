@@ -1340,3 +1340,62 @@ blockquote {
 .splash {
   padding-top: var(--safe-t);
 }
+
+/* Monedero: saldo después de cada movimiento */
+.ledger .ledger-right {
+  align-items: flex-end;
+  text-align: right;
+}
+.ledger .ledger-right small {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.ledger li.ledger-hold strong {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+/* Franja de reglas en Transmitir: una línea, se abre al tocarla */
+.rules-strip {
+  margin: 10px 12px 0;
+  border-radius: var(--r-btn);
+  background: #fdecea;
+  color: #7a1d17;
+  border-left: 4px solid var(--red);
+  font-size: 0.82rem;
+}
+.rules-strip-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: 700 0.82rem var(--font);
+  padding: 7px 10px;
+  text-align: left;
+  cursor: pointer;
+}
+.rules-strip-head span {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rules-strip .chev {
+  flex-shrink: 0;
+  transition: transform 0.15s;
+}
+.rules-strip.open .chev {
+  transform: rotate(180deg);
+}
+.rules-strip-body {
+  margin: 0;
+  padding: 0 10px 9px 34px;
+  line-height: 1.4;
+}
+.rules-strip-body a {
+  color: inherit;
+  font-weight: 700;
+}

@@ -37,5 +37,8 @@ export const RULES: { title: string; items: string[] }[] = [
   },
 ];
 
+/** Versión de una línea, para la franja plegada en Transmitir. */
+export const REMINDER_SHORT = 'Prohibido: contenido sexual y espiar a personas';
+
 /** Recordatorio corto que se ve en Transmitir y en cada pedido. */
 export const REMINDER = 'Prohibido el contenido sexual y espiar o seguir a personas. Si te lo piden, rechaza y reporta.';

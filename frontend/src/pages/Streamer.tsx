@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { post, put } from '../api';
 import { disablePush, enablePush } from '../push';
 import { isNative } from '../native';
-import { REMINDER } from '../rules';
+import { REMINDER, REMINDER_SHORT } from '../rules';
 import { cup, toCents } from '../format';
 import { useStore } from '../store';
 
@@ -36,9 +36,7 @@ export default function Streamer() {
 
   return (
     <div className="streamer">
-      <p className="reminder" role="note">
-        {REMINDER} <a href="#/reglas">Ver las reglas</a>
-      </p>
+      <RulesStrip />
       <section className={`service ${service.on ? 'is-on' : ''}`}>
         <button
           className="service-toggle"
@@ -265,5 +263,44 @@ function PushCard() {
         </p>
       )}
     </section>
+  );
+}
+
+/** Franja roja de una línea con lo prohibido. Se abre al tocarla y recuerda si quedó abierta. */
+function RulesStrip() {
+  const KEY = 'viewit_rules_strip_open';
+  const [open, setOpen] = useState(() => {
+    try {
+      return localStorage.getItem(KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  function toggle() {
+    const v = !open;
+    setOpen(v);
+    try {
+      localStorage.setItem(KEY, v ? '1' : '0');
+    } catch {
+      /* sin almacenamiento */
+    }
+  }
+  return (
+    <div className={`rules-strip ${open ? 'open' : ''}`} role="note">
+      <button type="button" className="rules-strip-head" onClick={toggle} aria-expanded={open}>
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+          <path fill="currentColor" d="M12 2 1 21h22L12 2zm1 15h-2v-2h2v2zm0-4h-2V9h2v4z" />
+        </svg>
+        <span>{REMINDER_SHORT}</span>
+        <svg className="chev" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+          <path fill="currentColor" d="M7 10l5 5 5-5z" />
+        </svg>
+      </button>
+      {open && (
+        <p className="rules-strip-body">
+          {REMINDER} <a href="#/reglas">Ver las reglas</a>
+        </p>
+      )}
+    </div>
   );
 }
