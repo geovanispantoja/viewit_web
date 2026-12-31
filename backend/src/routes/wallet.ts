@@ -15,7 +15,7 @@ export default async function walletRoutes(app: FastifyInstance) {
 
   app.get('/api/wallet/ledger', { preHandler: requireUser }, async (req) => {
     return q(
-      `SELECT id, kind, balance_delta, held_delta, ref_type, ref_id, note, created_at
+      `SELECT id, kind, balance_delta, held_delta, ref_type, ref_id, note, created_at, balance_after, held_after
          FROM ledger WHERE user_id = $1 AND (balance_delta <> 0 OR held_delta <> 0)
         ORDER BY id DESC LIMIT 200`,
       [req.user.id],

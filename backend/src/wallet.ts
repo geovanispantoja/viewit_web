@@ -48,9 +48,9 @@ async function apply(
     await notify(userId, 'wallet:updated', { balance_cents: w.balance_cents, held_cents: w.held_cents }, c);
   }
   await c.query(
-    `INSERT INTO ledger (user_id, kind, balance_delta, held_delta, ref_type, ref_id, note)
-     VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-    [userId, kind, balanceDelta, heldDelta, ref.type, ref.id, ref.note ?? null],
+    `INSERT INTO ledger (user_id, kind, balance_delta, held_delta, ref_type, ref_id, note, balance_after, held_after)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+    [userId, kind, balanceDelta, heldDelta, ref.type, ref.id, ref.note ?? null, w?.balance_cents ?? null, w?.held_cents ?? null],
   );
   return w;
 }

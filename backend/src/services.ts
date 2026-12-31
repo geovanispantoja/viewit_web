@@ -200,7 +200,8 @@ async function respondRequestTx(
     );
     // Lo retenido pasa del pedido a la sesión (solo cambia la referencia en el libro)
     await c.query(
-      `INSERT INTO ledger (user_id, kind, ref_type, ref_id, note) VALUES ($1,'hold','session',$2,'traspaso desde pedido')`,
+      `INSERT INTO ledger (user_id, kind, ref_type, ref_id, note, balance_after, held_after)
+       SELECT $1,'hold','session',$2,'traspaso desde pedido', balance_cents, held_cents FROM wallets WHERE user_id = $1`,
       [r.client_id, s.id],
     );
     await notify([r.client_id, r.streamer_id], 'request:updated', upd, c);

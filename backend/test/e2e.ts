@@ -329,6 +329,18 @@ try {
   assert.ok(sC.events.some((e) => e.event === 'session:updated' && e.data.status === 'ended'));
   ok('fin: se cobran 2 min (20 CUP), se libera el resto, 4 CUP de comisión');
 
+  const led = await expectOk(api('GET', '/api/wallet/ledger', C.token));
+  assert.equal(led[0].balance_after, 23000, 'el último movimiento deja el saldo actual');
+  assert.equal(led[0].held_after, 0);
+  // (solo los de esta transmisión: antes, la prueba cambió un saldo a mano, fuera del libro)
+  const ses = led.filter((x: any) => x.ref_type === 'session' || x.ref_type === 'request');
+  assert.ok(ses.length >= 4);
+  for (let i = 0; i < ses.length - 1; i++) {
+    assert.equal(ses[i].balance_after - ses[i].balance_delta, ses[i + 1].balance_after, 'cada saldo sale del anterior');
+    assert.equal(ses[i].held_after - ses[i].held_delta, ses[i + 1].held_after);
+  }
+  ok('cada movimiento del monedero guarda el saldo que quedó después');
+
   assert.ok(lk.deleted.includes(`s_${sid}`), 'al terminar se cierra la sala');
   lk.deleted.length = 0;
   const back = await livekitWebhook({ event: 'participant_joined', room: { name: `s_${sid}` }, participant: { identity: C.user.id } });

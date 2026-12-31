@@ -83,33 +83,30 @@ export default function Wallet() {
         {ledger.length === 0 ? (
           <p className="muted">Todavía no hay movimientos. Recarga para pedir tu primer video.</p>
         ) : (
-          <ul className="list">
+          <ul className="list ledger">
             {ledger.map((m) => {
-              const amount = m.balance_delta;
-              if (m.kind === 'hold' || m.kind === 'release' || m.kind === 'charge') {
-                // Retener y devolver mueve dinero entre "disponible" y "retenido": se muestra lo que cambió en disponible
-                if (m.kind === 'charge')
-                  return (
-                    <li key={m.id}>
-                      <span>
-                        {LEDGER_LABELS.charge}
-                        <small className="muted">{when(m.created_at)}</small>
-                      </span>
-                      <strong className="neg">−{cup(-m.held_delta)}</strong>
-                    </li>
-                  );
-              }
-              if (!amount) return null;
+              // Cuánto cambió el dinero del usuario y cuánto le quedó en total (disponible + retenido)
+              const isCharge = m.kind === 'charge';
+              const isHold = m.kind === 'hold' || m.kind === 'release';
+              const amount = isCharge ? m.held_delta : m.balance_delta;
+              if (!amount) return null; // traspasos internos sin cambio de dinero
+              const after = m.balance_after != null ? m.balance_after + (m.held_after ?? 0) : null;
               return (
-                <li key={m.id}>
+                <li key={m.id} className={isHold ? 'ledger-hold' : ''}>
                   <span>
                     {LEDGER_LABELS[m.kind] ?? m.kind}
-                    <small className="muted">{when(m.created_at)}</small>
+                    <small className="muted">
+                      {when(m.created_at)}
+                      {isHold && (m.kind === 'hold' ? '. Apartado, no es un gasto' : '. Vuelve a tu disponible')}
+                    </small>
                   </span>
-                  <strong className={amount < 0 ? 'neg' : 'pos'}>
-                    {amount > 0 ? '+' : '−'}
-                    {cup(Math.abs(amount))}
-                  </strong>
+                  <span className="ledger-right">
+                    <strong className={amount > 0 ? 'pos' : 'neg'}>
+                      {amount > 0 ? '+' : '−'}
+                      {cup(Math.abs(amount))}
+                    </strong>
+                    {after != null && <small className="muted">Saldo: {cup(after)}</small>}
+                  </span>
                 </li>
               );
             })}
