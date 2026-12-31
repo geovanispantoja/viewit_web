@@ -320,7 +320,12 @@ export default function Room({ id }: { id: string }) {
       setHasVideo(true);
       const p = preset(level);
       await restartCam(facingRef.current, p);
-      if (zoomRef.current > 1) await applyZoom(zoomRef.current); // reiniciar la cámara borra el zoom
+      if (zoomRef.current > 1) {
+        // reiniciar la cámara borra el zoom: volver a ponerlo
+        const z = zoomRef.current;
+        zoomRef.current = 1;
+        await applyZoom(z);
+      }
       const sender = cam.sender;
       if (sender) {
         const params = sender.getParameters();
@@ -353,29 +358,50 @@ export default function Room({ id }: { id: string }) {
     sendData({ t: 'zoomcaps', caps, value: zoomRef.current });
   }
 
-  /** Transmisor: acerca o aleja su cámara de verdad, en un paso suave de ~0,4 s. */
-  const zoomAnim = useRef(0);
+  /**
+   * Transmisor: acerca o aleja su cámara de verdad.
+   * Un solo cambio por salto, y uno detrás de otro: en Android, varios cambios seguidos congelan la cámara.
+   * Se conservan la resolución y los cuadros por segundo: applyConstraints reemplaza todo lo pedido,
+   * y sin ellos Chrome reabre la cámara con otra resolución y el video se traba.
+   */
+  const zoomBusy = useRef(false);
+  const zoomWanted = useRef<number | null>(null);
   async function applyZoom(v: number) {
     const caps = readZoomCaps();
-    const mt = camRef.current?.mediaStreamTrack as any;
-    if (!caps || !mt) return;
-    const target = Math.min(caps.max, Math.max(caps.min, v));
-    const from = zoomRef.current;
-    const run = ++zoomAnim.current;
-    const FRAMES = 6;
+    if (!caps || !camRef.current) return;
+    const target = Math.round(Math.min(caps.max, Math.max(caps.min, v)) * 100) / 100;
     setZoom(target);
-    sendData({ t: 'zoomvalue', value: target });
-    for (let i = 1; i <= FRAMES; i++) {
-      if (run !== zoomAnim.current) return; // llegó otro salto: sigue ese
-      const k = i / FRAMES;
-      const value = from + (target - from) * (1 - Math.pow(1 - k, 2)); // frena al llegar
-      try {
-        await mt.applyConstraints({ advanced: [{ zoom: value }] });
-        zoomRef.current = value;
-      } catch {
-        return; // la cámara no aceptó ese valor
+    zoomWanted.current = target;
+    if (zoomBusy.current) return; // al terminar el cambio en curso se aplica el último pedido
+    zoomBusy.current = true;
+    try {
+      while (zoomWanted.current !== null) {
+        const want = zoomWanted.current;
+        zoomWanted.current = null;
+        if (Math.abs(want - zoomRef.current) < 0.01) continue;
+        const mt = camRef.current?.mediaStreamTrack as any;
+        if (!mt || mt.readyState !== 'live') break;
+        const { advanced: _a, zoom: _z, ...base } = (mt.getConstraints?.() ?? {}) as any;
+        try {
+          await mt.applyConstraints({ ...base, advanced: [{ zoom: want }] });
+          zoomRef.current = want;
+          sendData({ t: 'zoomvalue', value: want });
+        } catch {
+          break; // la cámara no aceptó ese valor
+        }
+        await new Promise((r) => setTimeout(r, 250)); // dejar que la cámara se asiente
       }
-      if (i < FRAMES) await new Promise((r) => setTimeout(r, 60));
+    } finally {
+      zoomBusy.current = false;
+    }
+    // Si la cámara se cayó con el cambio, abrirla otra vez con el mismo zoom
+    if (camRef.current?.mediaStreamTrack?.readyState === 'ended') {
+      await restartCam(facingRef.current, preset(qualityRef.current)).catch(() => {});
+      if (zoomRef.current > 1) {
+        const z = zoomRef.current;
+        zoomRef.current = 1;
+        applyZoom(z);
+      }
     }
   }
 
