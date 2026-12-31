@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { io, type Socket } from 'socket.io-client';
+import { isNative, nativeNotify, startNativeLocation, stopNativeLocation } from './native';
 import { pushState, type PushState } from './push';
 import {
   api,
@@ -187,33 +188,65 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   // ── GPS del transmisor ──
+  const lastSendRef = useRef(0);
+  const notifiedRef = useRef<string | null>(null);
   const sendPresence = useCallback(async () => {
     const p = posRef.current;
     const s = serviceRef.current;
-    // En segundo plano no se manda nada: ya se avisó al irse (pausa o modo aviso)
-    if (!p || !s.on || document.visibilityState === 'hidden') return;
+    const hidden = document.visibilityState === 'hidden';
+    // En el navegador, en segundo plano no se manda nada (ya se avisó al irse).
+    // En la app sí: el GPS sigue y cada envío trae el pedido pendiente, si lo hay.
+    if (!p || !s.on || (hidden && !isNative)) return;
+    lastSendRef.current = Date.now();
     try {
-      await put('/api/presence', {
+      const r = await put<{ pending_request?: RequestRow | null }>('/api/presence', {
         in_service: true,
         lat: p.lat,
         lng: p.lng,
         accuracy_m: Math.round(p.accuracy),
         audio_only: s.audioOnly,
+        ...(isNative ? { native: true, background: hidden } : {}),
       });
       setService((x) => ({ ...x, lastSent: Date.now(), error: null }));
+      const pr = r.pending_request;
+      if (pr && notifiedRef.current !== pr.id && !incomingRef.current) {
+        notifiedRef.current = pr.id;
+        setIncoming(pr);
+        if (hidden) nativeNotify({ title: `${pr.client_name} quiere ver tu zona`, body: `${pr.description}. Abre ViewIT para aceptar.`, urgent: true });
+        else alertSound();
+      }
     } catch (e: any) {
       setService((x) => ({ ...x, error: e.message }));
     }
   }, []);
 
+  const nativeWatchRef = useRef<string | null>(null);
   const stopWatching = () => {
     if (watchRef.current !== null) navigator.geolocation.clearWatch(watchRef.current);
     if (timerRef.current !== null) clearInterval(timerRef.current);
     watchRef.current = timerRef.current = null;
+    if (nativeWatchRef.current) stopNativeLocation(nativeWatchRef.current);
+    nativeWatchRef.current = null;
   };
 
   const startService = useCallback(
     (audioOnly: boolean) => {
+      if (isNative) {
+        // App Android: GPS en segundo plano con notificación fija; se envía cada 15 s
+        stopWatching();
+        setService((x) => ({ ...x, on: true, paused: false, audioOnly, error: null }));
+        startNativeLocation(
+          (p) => {
+            posRef.current = p;
+            setService((x) => ({ ...x, position: p, error: null }));
+            if (Date.now() - lastSendRef.current > 15_000) sendPresence();
+          },
+          (msg) => setService((x) => ({ ...x, error: msg })),
+        )
+          .then((id) => (nativeWatchRef.current = id))
+          .catch(() => setService((x) => ({ ...x, error: 'No se pudo encender el GPS de la app.' })));
+        return;
+      }
       if (!('geolocation' in navigator)) {
         toast('Este navegador no da la ubicación. Prueba con Chrome.', 'error');
         return;
@@ -266,6 +299,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (!userRef.current) return;
       if (document.visibilityState === 'hidden') {
         if (!s.on) return;
+        if (isNative) {
+          // La app sigue enviando el GPS; solo se avisa que está fuera de la pantalla
+          sendPresence();
+          setService((x) => ({ ...x, background: true, paused: false }));
+          return;
+        }
         const p = posRef.current;
         if (pushRef.current === 'on' && p) {
           api('PUT', '/api/presence', { in_service: true, lat: p.lat, lng: p.lng, accuracy_m: Math.round(p.accuracy), audio_only: s.audioOnly, background: true }, { keepalive: true }).catch(() => {});
@@ -309,7 +348,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
       s.on('request:new', (r: RequestRow) => {
         setIncoming(r);
-        alertSound();
+        notifiedRef.current = r.id;
+        if (isNative && document.visibilityState === 'hidden')
+          nativeNotify({ title: `${r.client_name ?? 'Alguien'} quiere ver tu zona`, body: `${r.description}. Abre ViewIT para aceptar.`, urgent: true });
+        else alertSound();
       });
       s.on('request:updated', (r: RequestRow) => {
         if (incomingRef.current?.id === r.id && r.status !== 'pending') {
@@ -325,7 +367,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }
       });
       s.on('session:updated', (x: SessionRow) => emit('session', x));
-      s.on('announcement:new', (a: any) => emit('announcement', a));
+      s.on('announcement:new', (a: any) => {
+        emit('announcement', a);
+        if (isNative && document.visibilityState === 'hidden') nativeNotify({ title: a.title, body: a.body });
+      });
       s.on('moderation:flag', (f: any) => {
         toast(`Pedido marcado para revisar: ${f.reason}`, 'error');
         emit('flag', f);

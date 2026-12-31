@@ -434,6 +434,20 @@ try {
   assert.equal((await one('SELECT background_until FROM presence WHERE user_id = $1', [S.user.id])).background_until, null);
   ok('al volver a la app, deja de contar como segundo plano');
 
+  // App Android: en segundo plano sigue visible sin push del navegador, y el GPS trae el pedido pendiente
+  await expectOk(api('PUT', '/api/presence', S.token, { in_service: true, lat: 23.11361, lng: -82.36664, background: true, native: true }));
+  await q(`UPDATE presence SET updated_at = now() - interval '5 minutes' WHERE user_id = $1`, [S.user.id]);
+  nb = await expectOk(api('GET', '/api/streamers/near?lat=23.12&lng=-82.37', C.token));
+  assert.equal(nb.length, 1);
+  const rn = await expectOk(api('POST', '/api/requests', C.token, { streamer_id: S.user.id, category: 'feria', description: 'Ver la feria de Cuatro Caminos' }));
+  const pres = await expectOk(api('PUT', '/api/presence', S.token, { in_service: true, lat: 23.11361, lng: -82.36664, background: true, native: true }));
+  assert.equal(pres.pending_request.id, rn.id);
+  assert.equal(pres.pending_request.client_name, 'Cliente Luis');
+  assert.ok(pres.pending_request.expires_in_sec > 0);
+  await expectOk(api('POST', `/api/requests/${rn.id}/cancel`, C.token));
+  assert.equal((await expectOk(api('PUT', '/api/presence', S.token, { in_service: true, lat: 23.11361, lng: -82.36664, native: true }))).pending_request, null);
+  ok('app Android: visible en segundo plano sin push, y cada envío de GPS trae el pedido pendiente');
+
   console.log('Casos límite');
   // Pedido que vence sin respuesta
   const r2 = await expectOk(api('POST', '/api/requests', C.token, { streamer_id: S.user.id, category: 'feria', description: 'Ver la feria de 17 y K' }));

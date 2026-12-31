@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { post, put } from '../api';
 import { disablePush, enablePush } from '../push';
+import { isNative } from '../native';
 import { REMINDER } from '../rules';
 import { cup, toCents } from '../format';
 import { useStore } from '../store';
@@ -58,7 +59,9 @@ export default function Streamer() {
         </button>
         {service.on && (
           <p className="fine">
-            {push === 'on'
+            {isNative
+              ? 'Puedes usar otras apps o bloquear el teléfono: ViewIT sigue enviando tu ubicación y te avisa con cada pedido. Para dejar de recibir pedidos, toca otra vez el botón.'
+              : push === 'on'
               ? 'Si cambias de app o bloqueas el teléfono, sigues en el mapa hasta 10 minutos y te llega un aviso con cada pedido.'
               : 'Deja esta pantalla abierta: si cambias de app o bloqueas el teléfono, sales del mapa hasta que vuelvas. Activa los avisos para seguir visible.'}
           </p>
@@ -196,6 +199,13 @@ function ProfileForm({ onSaved, onCancel }: { onSaved: () => void; onCancel?: ()
 
 function PushCard() {
   const { push, setPush, toast } = useStore();
+  if (isNative)
+    return (
+      <section className="card push-card push-on">
+        <h2>Avisos de pedidos</h2>
+        <p>En la app los avisos llegan solos mientras estés EN SERVICIO, aunque uses otras apps o bloquees el teléfono.</p>
+      </section>
+    );
   const [busy, setBusy] = useState(false);
 
   async function run(fn: () => Promise<any>) {
