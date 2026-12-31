@@ -1,0 +1,7 @@
+.env
+livekit.yaml
+data/
+backups/
+node_modules/
+dist/
+*.log

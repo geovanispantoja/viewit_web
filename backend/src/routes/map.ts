@@ -1,0 +1,108 @@
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { HttpError, requireUser } from '../auth.js';
+import { config } from '../config.js';
+import { one, q } from '../db.js';
+import { fuzz, parse } from '../http.js';
+import { PRESENCE_AVAILABLE } from '../push.js';
+
+const BACKGROUND_MAX_MIN = Number(process.env.BACKGROUND_MAX_MIN ?? 10);
+
+const lat = z.number().min(-90).max(90);
+const lng = z.number().min(-180).max(180);
+
+export default async function mapRoutes(app: FastifyInstance) {
+  /**
+   * El transmisor manda su GPS (cada 30–60 s mientras está EN SERVICIO).
+   * Con in_service:false sale del mapa.
+   */
+  app.put('/api/presence', { preHandler: requireUser }, async (req) => {
+    const b = parse(
+      z.object({
+        in_service: z.boolean(),
+        lat,
+        lng,
+        accuracy_m: z.number().min(0).max(100000).optional(),
+        audio_only: z.boolean().optional(),
+        // true: la app pasó a segundo plano. Sigue visible hasta BACKGROUND_MAX_MIN si tiene avisos push.
+        background: z.boolean().optional(),
+      }),
+      req.body,
+    );
+    if (b.in_service) {
+      const sp = await one('SELECT 1 FROM streamer_profiles WHERE user_id = $1', [req.user.id]);
+      if (!sp) throw new HttpError(409, 'sin_perfil', 'Primero pon tu precio por minuto en tu perfil de transmisor');
+    }
+    return one(
+      `INSERT INTO presence (user_id, in_service, lat, lng, accuracy_m, audio_only, updated_at, background_until)
+       VALUES ($1,$2,$3,$4,$5,COALESCE($6,false),now(), CASE WHEN $7 THEN now() + make_interval(mins => $8) END)
+       ON CONFLICT (user_id) DO UPDATE SET
+         in_service = EXCLUDED.in_service, lat = EXCLUDED.lat, lng = EXCLUDED.lng,
+         accuracy_m = EXCLUDED.accuracy_m, audio_only = COALESCE($6, presence.audio_only), updated_at = now(),
+         background_until = EXCLUDED.background_until
+       RETURNING in_service, audio_only, updated_at, background_until,
+         EXISTS (SELECT 1 FROM push_subscriptions WHERE user_id = $1) AS has_push`,
+      [req.user.id, b.in_service, b.lat, b.lng, b.accuracy_m ?? null, b.audio_only ?? null, !!b.background, BACKGROUND_MAX_MIN],
+    );
+  });
+
+  app.delete('/api/presence', { preHandler: requireUser }, async (req) => {
+    await q('UPDATE presence SET in_service = false, background_until = NULL, updated_at = now() WHERE user_id = $1', [req.user.id]);
+    return { in_service: false };
+  });
+
+  /**
+   * Transmisores libres cerca de un punto, en su ubicación exacta
+   * (o redondeada a ~200 m si el transmisor lo eligió en su perfil).
+   */
+  app.get('/api/streamers/near', { preHandler: requireUser }, async (req) => {
+    const p = parse(
+      z.object({
+        lat: z.coerce.number().pipe(lat),
+        lng: z.coerce.number().pipe(lng),
+        radius_km: z.coerce.number().min(0.1).max(50).default(3),
+      }),
+      req.query,
+    );
+    const dLat = p.radius_km / 111.32;
+    const dLng = p.radius_km / (111.32 * Math.max(Math.cos((p.lat * Math.PI) / 180), 0.01));
+    const rows = await q(
+      `WITH c AS (
+         SELECT pr.user_id, pr.lat, pr.lng, pr.audio_only, u.display_name,
+                COALESCE(pr.background_until > now(), false) AS in_background,
+                sp.price_per_min_cents, sp.rating_sum, sp.rating_count, sp.bio, sp.show_exact,
+                2 * 6371 * asin(sqrt(
+                  power(sin(radians(pr.lat - $1) / 2), 2) +
+                  cos(radians($1)) * cos(radians(pr.lat)) * power(sin(radians(pr.lng - $2) / 2), 2)
+                )) AS km
+           FROM presence pr
+           JOIN users u ON u.id = pr.user_id AND NOT u.is_banned
+           JOIN streamer_profiles sp ON sp.user_id = pr.user_id
+          WHERE pr.in_service
+            AND ${PRESENCE_AVAILABLE('pr', '$7')}
+            AND pr.lat BETWEEN $1 - $3 AND $1 + $3
+            AND pr.lng BETWEEN $2 - $4 AND $2 + $4
+            AND pr.user_id <> $6
+            AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.streamer_id = pr.user_id AND s.status IN ('waiting','live'))
+            AND NOT EXISTS (SELECT 1 FROM requests r WHERE r.streamer_id = pr.user_id AND r.status = 'pending')
+       )
+       SELECT * FROM c WHERE km <= $5 ORDER BY km LIMIT 50`,
+      [p.lat, p.lng, dLat, dLng, p.radius_km, req.user.id, config.presenceStaleSec],
+    );
+    return rows.map((r) => ({
+      user_id: r.user_id,
+      display_name: r.display_name,
+      // Ubicación exacta, salvo que el transmisor haya elegido verse aproximado (~200 m)
+      exact: r.show_exact,
+      approx_lat: r.show_exact ? r.lat : fuzz(r.lat),
+      approx_lng: r.show_exact ? r.lng : fuzz(r.lng),
+      distance_km: r.show_exact ? Math.round(r.km * 10) / 10 : Math.max(0.2, Math.round(r.km * 5) / 5),
+      price_per_min_cents: r.price_per_min_cents,
+      audio_only: r.audio_only,
+      in_background: r.in_background, // responde por notificación: puede tardar unos segundos
+      rating: r.rating_count ? Math.round((r.rating_sum / r.rating_count) * 10) / 10 : null,
+      rating_count: r.rating_count,
+      bio: r.bio,
+    }));
+  });
+}

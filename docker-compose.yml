@@ -1,0 +1,54 @@
+# ViewIT — todo en el VPS de Pablo
+# Primero:  ./scripts/setup.sh   (crea .env y livekit.yaml con claves nuevas)
+# Luego:    docker compose up -d --build
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: viewit
+      POSTGRES_USER: viewit
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U viewit -d viewit"]
+      interval: 5s
+      retries: 10
+    # Sin puertos publicados: solo la ven la API y el worker
+
+  api:
+    build: ./backend
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://viewit:${POSTGRES_PASSWORD}@db:5432/viewit
+      LIVEKIT_API_URL: http://livekit:7880
+      PORT: 8094
+    depends_on:
+      db: { condition: service_healthy }
+    ports:
+      - "${API_BIND:-0.0.0.0}:${API_PORT:-8094}:8094"   # el proxy HTTPS de Pablo apunta aquí
+
+  worker:
+    build: ./backend
+    restart: unless-stopped
+    command: ["node", "dist/worker.js"]
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://viewit:${POSTGRES_PASSWORD}@db:5432/viewit
+      LIVEKIT_API_URL: http://livekit:7880
+    depends_on:
+      db: { condition: service_healthy }
+
+  livekit:
+    image: livekit/livekit-server:${LIVEKIT_VERSION:-v1.10}
+    restart: unless-stopped
+    command: ["--config", "/etc/livekit.yaml"]
+    volumes:
+      - ./livekit.yaml:/etc/livekit.yaml:ro
+    ports:
+      - "${LIVEKIT_HTTP_BIND:-0.0.0.0}:7880:7880"  # señalización (wss) — va detrás del proxy HTTPS
+      - "7881:7881"                                 # WebRTC por TCP (respaldo) — directo, sin proxy
+      - "7882:7882/udp"                             # WebRTC por UDP (lo normal) — directo, sin proxy
