@@ -88,6 +88,18 @@ conviene pasar a un proveedor de mapas propio, porque OSM pide no abusar.
 - Siempre está además el **zoom digital** del cliente: pellizcar el video (o la rueda del ratón),
   arrastrar para moverse y doble toque para volver.
 
+### App Android
+
+La app vive en el repo `viewit_app` (Capacitor): abre esta misma web dentro de una app y le añade
+el GPS en segundo plano (con una notificación fija "ViewIT: estás EN SERVICIO") y las notificaciones
+del teléfono. La web lo detecta en `frontend/src/native.ts`:
+
+- En la app, el transmisor **no se pausa** al cambiar de app: el GPS sigue y se envía cada 15 s
+  (`PUT /api/presence` con `native: true`).
+- Cada envío del GPS devuelve `pending_request` si hay un pedido esperando: así el transmisor se
+  entera aunque Android haya cortado el socket, y le sale una notificación con sonido.
+- Los avisos del admin también llegan como notificación del teléfono cuando la app está en segundo plano.
+
 ## 1. Lo que hay que pedirle a Pablo
 
 1. **Dos subdominios con HTTPS**, por ejemplo:

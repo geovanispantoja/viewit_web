@@ -26,6 +26,8 @@ export default async function mapRoutes(app: FastifyInstance) {
         audio_only: z.boolean().optional(),
         // true: la app pasó a segundo plano. Sigue visible hasta BACKGROUND_MAX_MIN si tiene avisos push.
         background: z.boolean().optional(),
+        // true: viene de la app Android (GPS en segundo plano con notificación fija)
+        native: z.boolean().optional(),
       }),
       req.body,
     );
@@ -33,17 +35,27 @@ export default async function mapRoutes(app: FastifyInstance) {
       const sp = await one('SELECT 1 FROM streamer_profiles WHERE user_id = $1', [req.user.id]);
       if (!sp) throw new HttpError(409, 'sin_perfil', 'Primero pon tu precio por minuto en tu perfil de transmisor');
     }
-    return one(
-      `INSERT INTO presence (user_id, in_service, lat, lng, accuracy_m, audio_only, updated_at, background_until)
-       VALUES ($1,$2,$3,$4,$5,COALESCE($6,false),now(), CASE WHEN $7 THEN now() + make_interval(mins => $8) END)
+    const row = await one(
+      `INSERT INTO presence (user_id, in_service, lat, lng, accuracy_m, audio_only, updated_at, background_until, native)
+       VALUES ($1,$2,$3,$4,$5,COALESCE($6,false),now(), CASE WHEN $7 THEN now() + make_interval(mins => $8) END, $9)
        ON CONFLICT (user_id) DO UPDATE SET
          in_service = EXCLUDED.in_service, lat = EXCLUDED.lat, lng = EXCLUDED.lng,
          accuracy_m = EXCLUDED.accuracy_m, audio_only = COALESCE($6, presence.audio_only), updated_at = now(),
-         background_until = EXCLUDED.background_until
-       RETURNING in_service, audio_only, updated_at, background_until,
+         background_until = EXCLUDED.background_until, native = EXCLUDED.native
+       RETURNING in_service, audio_only, updated_at, background_until, native,
          EXISTS (SELECT 1 FROM push_subscriptions WHERE user_id = $1) AS has_push`,
-      [req.user.id, b.in_service, b.lat, b.lng, b.accuracy_m ?? null, b.audio_only ?? null, !!b.background, BACKGROUND_MAX_MIN],
+      [req.user.id, b.in_service, b.lat, b.lng, b.accuracy_m ?? null, b.audio_only ?? null, !!b.background, BACKGROUND_MAX_MIN, !!b.native],
     );
+    // La app en segundo plano puede perder el socket: cada envío de GPS trae el pedido pendiente, si lo hay
+    const pending = await one(
+      `SELECT r.*, c.display_name AS client_name,
+              GREATEST(0, EXTRACT(EPOCH FROM r.expires_at - now()))::int AS expires_in_sec
+         FROM requests r JOIN users c ON c.id = r.client_id
+        WHERE r.streamer_id = $1 AND r.status = 'pending' AND r.expires_at > now()
+        ORDER BY r.created_at DESC LIMIT 1`,
+      [req.user.id],
+    );
+    return { ...row, pending_request: pending ?? null };
   });
 
   app.delete('/api/presence', { preHandler: requireUser }, async (req) => {

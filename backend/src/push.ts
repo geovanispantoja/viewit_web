@@ -82,5 +82,5 @@ export async function pushToAdmins(payload: PushPayload) {
 export const PRESENCE_AVAILABLE = (alias: string, staleParam: string) => `(
   ${alias}.updated_at > now() - make_interval(secs => ${staleParam})
   OR (${alias}.background_until > now()
-      AND EXISTS (SELECT 1 FROM push_subscriptions ps WHERE ps.user_id = ${alias}.user_id))
+      AND (${alias}.native OR EXISTS (SELECT 1 FROM push_subscriptions ps WHERE ps.user_id = ${alias}.user_id)))
 )`;

@@ -1,0 +1,91 @@
+// Puente con la app Android (Capacitor). En el navegador todo esto queda apagado.
+// La app carga esta misma web; aquí se usan sus plugins nativos:
+// - GPS en segundo plano con una notificación fija ("ViewIT en servicio")
+// - Notificaciones del teléfono para los pedidos (suenan aunque se use otra app)
+
+const cap = (window as any).Capacitor;
+export const isNative: boolean = !!cap?.isNativePlatform?.();
+
+const BG = isNative ? cap.registerPlugin('BackgroundGeolocation') : null;
+const LN = isNative ? cap.registerPlugin('LocalNotifications') : null;
+
+export interface NativePos {
+  lat: number;
+  lng: number;
+  accuracy: number;
+}
+
+/** Empieza a seguir el GPS aunque la app quede en segundo plano. Devuelve el id para pararlo. */
+export async function startNativeLocation(onPos: (p: NativePos) => void, onError: (msg: string) => void): Promise<string | null> {
+  if (!BG) return null;
+  await ensureNotificationPermission(); // Android 13+ la pide para la notificación fija
+  return BG.addWatcher(
+    {
+      backgroundTitle: 'ViewIT: estás EN SERVICIO',
+      backgroundMessage: 'Te avisamos cuando alguien te pida un video. Toca para abrir ViewIT.',
+      requestPermissions: true,
+      stale: false,
+      distanceFilter: 0,
+    },
+    (location: any, error: any) => {
+      if (error) {
+        if (error.code === 'NOT_AUTHORIZED')
+          onError('ViewIT no tiene permiso de ubicación. Actívalo en Ajustes › Apps › ViewIT › Permisos.');
+        else onError('No se pudo leer el GPS. Activa la ubicación del teléfono.');
+        return;
+      }
+      if (location) onPos({ lat: location.latitude, lng: location.longitude, accuracy: location.accuracy ?? 50 });
+    },
+  );
+}
+
+export async function stopNativeLocation(id: string | null) {
+  if (BG && id) await BG.removeWatcher({ id }).catch(() => {});
+}
+
+let channelReady = false;
+let notifId = 1;
+
+async function ensureNotificationPermission() {
+  if (!LN) return false;
+  try {
+    let p = await LN.checkPermissions();
+    if (p.display !== 'granted') p = await LN.requestPermissions();
+    if (!channelReady) {
+      await LN.createChannel({
+        id: 'pedidos',
+        name: 'Pedidos de video',
+        description: 'Avisa cuando alguien te pide transmitir',
+        importance: 5, // máxima: suena y aparece arriba de la pantalla
+        visibility: 1,
+        vibration: true,
+        lights: true,
+        lightColor: '#F4A300',
+      });
+      await LN.createChannel({ id: 'general', name: 'Avisos de ViewIT', importance: 4, visibility: 1, vibration: true });
+      channelReady = true;
+    }
+    return p.display === 'granted';
+  } catch {
+    return false;
+  }
+}
+
+/** Notificación del teléfono (pedido, aviso del admin, recarga…). */
+export async function nativeNotify(n: { title: string; body: string; urgent?: boolean }) {
+  if (!LN) return;
+  if (!(await ensureNotificationPermission())) return;
+  await LN.schedule({
+    notifications: [
+      {
+        id: notifId++,
+        title: n.title,
+        body: n.body,
+        channelId: n.urgent ? 'pedidos' : 'general',
+        smallIcon: 'ic_stat_viewit',
+        iconColor: '#F4A300',
+        autoCancel: true,
+      },
+    ],
+  }).catch(() => {});
+}
