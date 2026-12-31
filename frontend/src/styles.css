@@ -22,6 +22,8 @@
   --tab-h: 64px;
   --top-h: 52px;
   --safe-b: env(safe-area-inset-bottom, 0px);
+  /* En la app Android la web ocupa toda la pantalla: esto es el alto de la barra de estado */
+  --safe-t: env(safe-area-inset-top, 0px);
 }
 
 * {
@@ -111,7 +113,7 @@ textarea {
   flex-direction: column;
 }
 .topbar {
-  flex: 0 0 var(--top-h);
+  flex: 0 0 calc(var(--top-h) + var(--safe-t));
   display: flex;
   align-items: center;
   gap: 10px;
@@ -1310,4 +1312,31 @@ blockquote {
   white-space: nowrap;
   flex: 0 0 auto;
   padding: 9px 10px;
+}
+
+/* Barra de estado del teléfono (app Android de borde a borde) */
+.topbar {
+  padding-top: var(--safe-t);
+}
+.login {
+  padding-top: calc(24px + var(--safe-t));
+}
+.rules-page {
+  padding-top: calc(24px + var(--safe-t));
+}
+.room {
+  padding-top: var(--safe-t);
+}
+.summary {
+  padding-top: calc(24px + var(--safe-t));
+}
+.app-room .offline {
+  padding-top: calc(6px + var(--safe-t));
+}
+.observer {
+  padding-top: var(--safe-t);
+  background: var(--ink);
+}
+.splash {
+  padding-top: var(--safe-t);
 }
