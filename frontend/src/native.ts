@@ -6,8 +6,16 @@
 const cap = (window as any).Capacitor;
 export const isNative: boolean = !!cap?.isNativePlatform?.();
 
-const BG = isNative ? cap.registerPlugin('BackgroundGeolocation') : null;
-const LN = isNative ? cap.registerPlugin('LocalNotifications') : null;
+// La web no incluye @capacitor/core: se habla con los plugins por las funciones que inyecta
+// la app (nativePromise para métodos normales, nativeCallback para los que avisan varias veces).
+function plugin(name: string) {
+  if (!isNative || typeof cap?.nativePromise !== 'function') return null;
+  return new Proxy({} as Record<string, (opts?: any) => Promise<any>>, {
+    get: (_t, method: string) => (opts?: any) => cap.nativePromise(name, method, opts ?? {}),
+  });
+}
+const BG = plugin('BackgroundGeolocation');
+const LN = plugin('LocalNotifications');
 
 export interface NativePos {
   lat: number;
@@ -19,7 +27,10 @@ export interface NativePos {
 export async function startNativeLocation(onPos: (p: NativePos) => void, onError: (msg: string) => void): Promise<string | null> {
   if (!BG) return null;
   await ensureNotificationPermission(); // Android 13+ la pide para la notificación fija
-  return BG.addWatcher(
+  // addWatcher avisa en cada lectura del GPS: va por nativeCallback, que devuelve el id del vigilante
+  return cap.nativeCallback(
+    'BackgroundGeolocation',
+    'addWatcher',
     {
       backgroundTitle: 'ViewIT: estás EN SERVICIO',
       backgroundMessage: 'Te avisamos cuando alguien te pida un video. Toca para abrir ViewIT.',
