@@ -216,7 +216,16 @@ try {
   const spy = await expectOk(api('POST', '/api/requests', C.token, { streamer_id: S.user.id, category: 'cola_tienda', description: 'Quiero saber si mi esposa está en la cola' }));
   assert.equal(spy.flagged, true);
   assert.match(spy.flag_reason, /vigilancia/);
+  // La app Android, desde Java, pregunta por el pedido pendiente aunque la página esté congelada
+  const pend = await expectOk(api('GET', '/api/presence/pending', S.token));
+  assert.equal(pend.in_service, true);
+  assert.equal(pend.pending_request.id, spy.id);
+  assert.equal(pend.pending_request.client_name, 'Cliente Luis');
+  assert.equal(pend.pending_request.description, 'Quiero saber si mi esposa está en la cola');
+  assert.equal((await expectOk(api('GET', '/api/presence/pending', C.token))).in_service, false);
+  ok('la app nativa recibe el pedido pendiente con una consulta corta');
   await expectOk(api('POST', `/api/requests/${spy.id}/cancel`, C.token));
+  assert.equal((await expectOk(api('GET', '/api/presence/pending', S.token))).pending_request, null);
   const clean = { streamer_id: S.user.id, category: 'feria', description: 'Ver la feria de 17 y K', target_lat: 23.14, target_lng: -82.39 };
   for (let i = 0; i < 2; i++) {
     const r0 = await expectOk(api('POST', '/api/requests', C.token, clean));

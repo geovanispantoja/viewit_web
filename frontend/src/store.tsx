@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { io, type Socket } from 'socket.io-client';
-import { isNative, nativeNotify, startNativeLocation, stopNativeLocation } from './native';
+import { hasNativePedidos, isNative, nativeNotify, startNativeLocation, startNativePedidos, stopNativeLocation, stopNativePedidos } from './native';
 import { pushState, type PushState } from './push';
 import {
   api,
@@ -212,7 +212,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (pr && notifiedRef.current !== pr.id && !incomingRef.current) {
         notifiedRef.current = pr.id;
         setIncoming(pr);
-        if (hidden) nativeNotify({ title: `${pr.client_name} quiere ver tu zona`, body: `${pr.description}. Abre ViewIT para aceptar.`, urgent: true });
+        if (hidden && !hasNativePedidos) nativeNotify({ title: `${pr.client_name} quiere ver tu zona`, body: `${pr.description}. Abre ViewIT para aceptar.`, urgent: true });
         else alertSound();
       }
     } catch (e: any) {
@@ -227,6 +227,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     watchRef.current = timerRef.current = null;
     if (nativeWatchRef.current) stopNativeLocation(nativeWatchRef.current);
     nativeWatchRef.current = null;
+    stopNativePedidos();
   };
 
   const startService = useCallback(
@@ -243,7 +244,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           },
           (msg) => setService((x) => ({ ...x, error: msg })),
         )
-          .then((id) => (nativeWatchRef.current = id))
+          .then((id) => {
+            nativeWatchRef.current = id;
+            startNativePedidos(getToken());
+          })
           .catch(() => setService((x) => ({ ...x, error: 'No se pudo encender el GPS de la app.' })));
         return;
       }
@@ -349,9 +353,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       s.on('request:new', (r: RequestRow) => {
         setIncoming(r);
         notifiedRef.current = r.id;
-        if (isNative && document.visibilityState === 'hidden')
-          nativeNotify({ title: `${r.client_name ?? 'Alguien'} quiere ver tu zona`, body: `${r.description}. Abre ViewIT para aceptar.`, urgent: true });
-        else alertSound();
+        if (isNative && document.visibilityState === 'hidden') {
+          if (!hasNativePedidos) nativeNotify({ title: `${r.client_name ?? 'Alguien'} quiere ver tu zona`, body: `${r.description}. Abre ViewIT para aceptar.`, urgent: true });
+        } else alertSound();
       });
       s.on('request:updated', (r: RequestRow) => {
         if (incomingRef.current?.id === r.id && r.status !== 'pending') {

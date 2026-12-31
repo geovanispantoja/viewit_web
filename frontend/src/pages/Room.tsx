@@ -27,6 +27,9 @@ interface Chat {
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
+/** Niveles del zoom digital (ampliar el video que ya llegó). */
+const DIGITAL_STEPS = [1, 1.5, 2, 3, 4];
+
 export default function Room({ id }: { id: string }) {
   const { config, toast, wallet } = useStore();
   const [d, setD] = useState<Detail | null>(null);
@@ -60,9 +63,11 @@ export default function Room({ id }: { id: string }) {
   const zoomSendTimer = useRef<number | null>(null);
   // Zoom digital del cliente (pellizcar el video que ya llegó)
   const [dz, setDz] = useState({ s: 1, x: 0, y: 0 });
+  const [dzAnim, setDzAnim] = useState(false); // true: el cambio viene de un botón y se anima
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const pinchStart = useRef<{ d: number; s: number } | null>(null);
   const lastTap = useRef(0);
+  const lastWheel = useRef(0);
 
   // Mensaje nuevo: bajar el chat hasta el último
   useEffect(() => {
@@ -176,7 +181,7 @@ export default function Room({ id }: { id: string }) {
       audio: { echoCancellation: true, noiseSuppression: true },
       video: det.request.audio_only
         ? false
-        : { facingMode: facingRef.current, resolution: { width: p.width, height: p.height, frameRate: p.fps } },
+        : ({ facingMode: facingRef.current, resolution: { width: p.width, height: p.height, frameRate: p.fps }, zoom: true } as any),
     });
     for (const tr of tracks) {
       if (tr instanceof LocalVideoTrack) {
@@ -213,7 +218,7 @@ export default function Room({ id }: { id: string }) {
       if (cam.isMuted) await cam.unmute();
       setHasVideo(true);
       const p = preset(level);
-      await cam.restartTrack({ facingMode: facingRef.current, resolution: { width: p.width, height: p.height, frameRate: p.fps } });
+      await cam.restartTrack({ facingMode: facingRef.current, resolution: { width: p.width, height: p.height, frameRate: p.fps }, zoom: true } as any);
       if (zoomRef.current > 1) await applyZoom(zoomRef.current); // reiniciar la cámara borra el zoom
       const sender = cam.sender;
       if (sender) {
@@ -247,28 +252,61 @@ export default function Room({ id }: { id: string }) {
     sendData({ t: 'zoomcaps', caps, value: zoomRef.current });
   }
 
-  /** Transmisor: acerca o aleja su cámara de verdad (sin perder nitidez ni gastar más datos). */
+  /** Transmisor: acerca o aleja su cámara de verdad, en un paso suave de ~0,4 s. */
+  const zoomAnim = useRef(0);
   async function applyZoom(v: number) {
     const caps = readZoomCaps();
     const mt = camRef.current?.mediaStreamTrack as any;
     if (!caps || !mt) return;
-    const value = Math.min(caps.max, Math.max(caps.min, v));
-    try {
-      await mt.applyConstraints({ advanced: [{ zoom: value }] });
-      zoomRef.current = value;
-      setZoom(value);
-      sendData({ t: 'zoomvalue', value });
-    } catch {
-      /* la cámara no aceptó ese valor */
+    const target = Math.min(caps.max, Math.max(caps.min, v));
+    const from = zoomRef.current;
+    const run = ++zoomAnim.current;
+    const FRAMES = 6;
+    setZoom(target);
+    sendData({ t: 'zoomvalue', value: target });
+    for (let i = 1; i <= FRAMES; i++) {
+      if (run !== zoomAnim.current) return; // llegó otro salto: sigue ese
+      const k = i / FRAMES;
+      const value = from + (target - from) * (1 - Math.pow(1 - k, 2)); // frena al llegar
+      try {
+        await mt.applyConstraints({ advanced: [{ zoom: value }] });
+        zoomRef.current = value;
+      } catch {
+        return; // la cámara no aceptó ese valor
+      }
+      if (i < FRAMES) await new Promise((r) => setTimeout(r, 60));
     }
   }
 
-  /** Cliente o transmisor mueven la barra de zoom. */
-  function onZoomSlider(v: number) {
-    setZoom(v);
-    if (isStreamer) return void applyZoom(v);
-    if (zoomSendTimer.current) clearTimeout(zoomSendTimer.current);
-    zoomSendTimer.current = window.setTimeout(() => sendData({ t: 'zoom', value: v }), 120);
+  /** Niveles de zoom a los que se salta con los botones. */
+  const zoomSteps = (() => {
+    if (zoomCaps) {
+      const list = [1, 1.5, 2, 3, 4, 6, 8, 10].filter((x) => x >= zoomCaps.min && x <= zoomCaps.max);
+      if (!list.length || list[0] > zoomCaps.min + 0.05) list.unshift(zoomCaps.min);
+      if (zoomCaps.max - list[list.length - 1] > 0.4) list.push(zoomCaps.max);
+      return list;
+    }
+    return DIGITAL_STEPS;
+  })();
+  const cameraZoom = !!zoomCaps;
+  const curZoom = cameraZoom ? zoom : dz.s;
+
+  /** Salta a un nivel: con la cámara del transmisor si la tiene; si no, ampliando el video que llega. */
+  function goZoom(level: number) {
+    if (cameraZoom) {
+      setZoom(level);
+      if (isStreamer) return void applyZoom(level);
+      if (zoomSendTimer.current) clearTimeout(zoomSendTimer.current);
+      zoomSendTimer.current = window.setTimeout(() => sendData({ t: 'zoom', value: level }), 80);
+    } else {
+      setDzAnim(true);
+      setDz((z) => clampDz({ ...z, s: level }));
+    }
+  }
+  function stepZoom(dir: 1 | -1) {
+    const list = zoomSteps;
+    const next = dir > 0 ? list.find((x) => x > curZoom + 0.05) : [...list].reverse().find((x) => x < curZoom - 0.05);
+    if (next !== undefined) goZoom(next);
   }
 
   // ── Zoom digital del cliente: pellizcar, arrastrar y doble toque para volver ──
@@ -283,13 +321,17 @@ export default function Room({ id }: { id: string }) {
   function onPointerDown(e: React.PointerEvent) {
     if (isStreamer || (e.target as HTMLElement).closest('button')) return;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    setDzAnim(false);
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pointers.current.size === 2) {
       const [a, b] = [...pointers.current.values()];
       pinchStart.current = { d: Math.hypot(a.x - b.x, a.y - b.y), s: dz.s };
     } else {
       const now = Date.now();
-      if (now - lastTap.current < 300) setDz({ s: 1, x: 0, y: 0 });
+      if (now - lastTap.current < 300) {
+        setDzAnim(true);
+        setDz({ s: 1, x: 0, y: 0 });
+      }
       lastTap.current = now;
     }
   }
@@ -311,7 +353,11 @@ export default function Room({ id }: { id: string }) {
   }
   function onWheel(e: React.WheelEvent) {
     if (isStreamer) return;
-    setDz((z) => clampDz({ ...z, s: z.s * (e.deltaY < 0 ? 1.15 : 1 / 1.15) }));
+    // La rueda salta de nivel en nivel, igual que los botones
+    const now = Date.now();
+    if (now - lastWheel.current < 250) return;
+    lastWheel.current = now;
+    stepZoom(e.deltaY < 0 ? 1 : -1);
   }
 
   async function flipCamera() {
@@ -319,7 +365,7 @@ export default function Room({ id }: { id: string }) {
     setFacing(next);
     facingRef.current = next;
     const p = preset(qualityRef.current);
-    await camRef.current?.restartTrack({ facingMode: next, resolution: { width: p.width, height: p.height, frameRate: p.fps } });
+    await camRef.current?.restartTrack({ facingMode: next, resolution: { width: p.width, height: p.height, frameRate: p.fps }, zoom: true } as any);
     zoomRef.current = 1;
     setZoom(1);
     sendZoomCaps(); // la otra cámara puede tener otro zoom (o ninguno)
@@ -448,11 +494,17 @@ export default function Room({ id }: { id: string }) {
           autoPlay
           playsInline
           muted={isStreamer}
-          className={isStreamer && facing === 'user' ? 'mirror' : ''}
-          style={!isStreamer && dz.s > 1 ? { transform: `translate(${dz.x}px, ${dz.y}px) scale(${dz.s})` } : undefined}
+          className={[isStreamer && facing === 'user' ? 'mirror' : '', !isStreamer && dzAnim ? 'dz-anim' : ''].join(' ').trim()}
+          style={!isStreamer ? { transform: `translate(${dz.x}px, ${dz.y}px) scale(${dz.s})` } : undefined}
         />
         {!isStreamer && dz.s > 1 && (
-          <button className="dz-reset" onClick={() => setDz({ s: 1, x: 0, y: 0 })}>
+          <button
+            className="dz-reset"
+            onClick={() => {
+              setDzAnim(true);
+              setDz({ s: 1, x: 0, y: 0 });
+            }}
+          >
             Ampliado ×{dz.s.toFixed(1).replace('.', ',')}. Volver
           </button>
         )}
@@ -530,22 +582,38 @@ export default function Room({ id }: { id: string }) {
           </>
         )}
 
-        {zoomCaps && hasVideo && (
-          <label className="zoom-ctl">
-            <span>Acercar la cámara{isStreamer ? '' : ` de ${d.other_name ?? 'el transmisor'}`}</span>
-            <input
-              type="range"
-              min={zoomCaps.min}
-              max={zoomCaps.max}
-              step={zoomCaps.step}
-              value={zoom}
-              onChange={(e) => onZoomSlider(Number(e.target.value))}
-            />
-            <span className="zoom-val">×{zoom.toFixed(1).replace('.', ',')}</span>
-          </label>
-        )}
-        {!isStreamer && !zoomCaps && hasVideo && (
-          <p className="muted small">Para ampliar, pellizca el video (o usa la rueda del ratón). Doble toque para volver.</p>
+        {hasVideo && (cameraZoom || !isStreamer) && (
+          <div className="zoom-steps" role="group" aria-label="Zoom">
+            <span className="zoom-steps-label">
+              {cameraZoom ? (isStreamer ? 'Zoom de tu cámara' : `Zoom de la cámara de ${d.other_name ?? 'el transmisor'}`) : 'Ampliar el video'}
+            </span>
+            <div className="zoom-steps-row">
+              <button type="button" className="zoom-btn" onClick={() => stepZoom(-1)} disabled={curZoom <= zoomSteps[0] + 0.05} aria-label="Alejar">
+                −
+              </button>
+              {zoomSteps.map((x) => (
+                <button
+                  type="button"
+                  key={x}
+                  className={`zoom-lvl ${Math.abs(curZoom - x) < 0.05 ? 'on' : ''}`}
+                  onClick={() => goZoom(x)}
+                  aria-pressed={Math.abs(curZoom - x) < 0.05}
+                >
+                  ×{String(Math.round(x * 10) / 10).replace('.', ',')}
+                </button>
+              ))}
+              <button
+                type="button"
+                className="zoom-btn"
+                onClick={() => stepZoom(1)}
+                disabled={curZoom >= zoomSteps[zoomSteps.length - 1] - 0.05}
+                aria-label="Acercar"
+              >
+                +
+              </button>
+            </div>
+            {!cameraZoom && <small className="muted">Su cámara no tiene zoom: se amplía el video que ya llega. También puedes pellizcarlo.</small>}
+          </div>
         )}
 
         <div className="chat" aria-live="polite" ref={chatBox}>

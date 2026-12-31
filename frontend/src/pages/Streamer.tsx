@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { post, put } from '../api';
 import { disablePush, enablePush } from '../push';
-import { isNative } from '../native';
+import { askBatteryExemption, batteryRestricted, hasNativePedidos, isNative } from '../native';
 import { REMINDER, REMINDER_SHORT } from '../rules';
 import { cup, toCents } from '../format';
 import { useStore } from '../store';
@@ -197,14 +197,8 @@ function ProfileForm({ onSaved, onCancel }: { onSaved: () => void; onCancel?: ()
 
 function PushCard() {
   const { push, setPush, toast } = useStore();
-  if (isNative)
-    return (
-      <section className="card push-card push-on">
-        <h2>Avisos de pedidos</h2>
-        <p>En la app los avisos llegan solos mientras estés EN SERVICIO, aunque uses otras apps o bloquees el teléfono.</p>
-      </section>
-    );
   const [busy, setBusy] = useState(false);
+  if (isNative) return <NativePushCard />;
 
   async function run(fn: () => Promise<any>) {
     setBusy(true);
@@ -302,5 +296,37 @@ function RulesStrip() {
         </p>
       )}
     </div>
+  );
+}
+
+/** En la app: los avisos van solos. Solo hace falta que Android no la duerma por ahorro de batería. */
+function NativePushCard() {
+  const [restricted, setRestricted] = useState<boolean | null>(null);
+  useEffect(() => {
+    const check = () => batteryRestricted().then(setRestricted);
+    check();
+    // Al volver de los ajustes del teléfono, se revisa otra vez
+    document.addEventListener('visibilitychange', check);
+    return () => document.removeEventListener('visibilitychange', check);
+  }, []);
+  return (
+    <section className={`card push-card ${restricted ? '' : 'push-on'}`}>
+      <h2>Avisos de pedidos</h2>
+      {!hasNativePedidos ? (
+        <p>
+          Esta versión de la app no avisa bien con la pantalla apagada. Instala la nueva desde{' '}
+          <a href="https://github.com/geovanispantoja/viewit_app/releases/latest/download/ViewIT.apk">este enlace</a>.
+        </p>
+      ) : restricted ? (
+        <>
+          <p>Tu teléfono puede dormir a ViewIT para ahorrar batería y no te llegarían los pedidos.</p>
+          <button type="button" className="btn primary" onClick={() => askBatteryExemption()}>
+            Permitir que ViewIT avise con la pantalla apagada
+          </button>
+        </>
+      ) : (
+        <p>Los avisos llegan solos mientras estés EN SERVICIO, aunque uses otras apps o bloquees el teléfono.</p>
+      )}
+    </section>
   );
 }

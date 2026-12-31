@@ -1399,3 +1399,50 @@ blockquote {
   color: inherit;
   font-weight: 700;
 }
+
+/* Zoom por niveles */
+.stage video.dz-anim {
+  transition: transform 0.3s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .stage video.dz-anim {
+    transition: none;
+  }
+}
+.zoom-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.9rem;
+}
+.zoom-steps-row {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+}
+.zoom-steps-row button {
+  flex: 1 0 auto;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 8px;
+  border-radius: var(--r-btn);
+  border: 1px solid var(--line);
+  background: #fff;
+  color: var(--ink);
+  font: 700 0.95rem var(--font);
+  font-variant-numeric: tabular-nums;
+}
+.zoom-steps-row .zoom-btn {
+  font-size: 1.3rem;
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #fff;
+}
+.zoom-steps-row .zoom-lvl.on {
+  background: var(--sea);
+  border-color: var(--sea);
+  color: #fff;
+}
+.zoom-steps-row button:disabled {
+  opacity: 0.35;
+}
