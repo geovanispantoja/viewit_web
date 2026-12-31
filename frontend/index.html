@@ -11,7 +11,43 @@
     <title>ViewIT</title>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <!-- Se ve solo hasta que arranca la app. Si no arranca, muestra por qué (en vez de una pantalla en blanco). -->
+      <div id="boot" style="min-height:100vh;background:#14213D;color:#fff;font-family:system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center">
+        <svg viewBox="0 0 512 512" width="64" height="64" aria-hidden="true"><circle cx="256" cy="256" r="150" fill="none" stroke="#F4A300" stroke-width="40"/><circle cx="256" cy="256" r="70" fill="#F4A300"/></svg>
+        <p style="margin:0;color:#c9d3e4">Cargando ViewIT…</p>
+      </div>
+    </div>
+    <script>
+      (function () {
+        var errs = [];
+        function esc(t) {
+          return String(t).replace(/[&<>]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]; });
+        }
+        function show(final) {
+          var b = document.getElementById('boot');
+          if (!b) return; // la app ya arrancó
+          if (!final && !errs.length) return;
+          b.innerHTML =
+            '<h1 style="margin:0;color:#F4A300;font-size:1.4rem">ViewIT no pudo arrancar</h1>' +
+            '<p style="margin:0;color:#c9d3e4;max-width:24rem">Toma una captura de esta pantalla y mándasela al administrador. ' +
+            'Si estás en la app, prueba a actualizar "Android System WebView" en Play Store.</p>' +
+            '<pre style="white-space:pre-wrap;text-align:left;font-size:12px;background:#0b1428;padding:10px;border-radius:8px;max-width:100%">' +
+            esc((errs.length ? errs.join('\n') : 'No arrancó en 15 segundos y no hubo errores.') + '\n\n' + navigator.userAgent) +
+            '</pre><button onclick="location.reload()" style="border:0;border-radius:10px;background:#F4A300;color:#3a2600;font-weight:700;padding:12px 24px">Volver a intentar</button>';
+        }
+        window.addEventListener('error', function (e) {
+          var t = e.target;
+          errs.push(t && t.src ? 'No cargó: ' + t.src : (e.message || 'Error') + ' (' + (e.filename || '') + ':' + (e.lineno || '') + ')');
+          show();
+        }, true);
+        window.addEventListener('unhandledrejection', function (e) {
+          errs.push('Promesa: ' + ((e.reason && e.reason.message) || e.reason));
+          show();
+        });
+        setTimeout(function () { show(true); }, 15000);
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

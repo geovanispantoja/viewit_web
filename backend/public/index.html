@@ -1,6 +1,8 @@
 <!doctype html>
 <html lang="es">
   <head>
+    <script type="module" crossorigin src="/assets/polyfills-B5etkKSK.js"></script>
+
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#14213D" />
@@ -9,10 +11,51 @@
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/icon-192.png" />
     <title>ViewIT</title>
-    <script type="module" crossorigin src="/assets/index-P1d9Z4w7.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-BUzzCc4i.css">
+    <script type="module" crossorigin src="/assets/index-CrPFXCZD.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-BamwySTx.css">
+    <script type="module">import'data:text/javascript,if(!import.meta.resolve)throw Error("import.meta.resolve not supported")';import.meta.url;import("_").catch(()=>1);(async function*(){})().next();window.__vite_is_modern_browser=true</script>
+    <script type="module">!function(){if(window.__vite_is_modern_browser===true)return;console.warn("vite: loading legacy chunks, syntax error above and the same error below should be ignored");var e=document.getElementById("vite-legacy-polyfill");if(!e||"SCRIPT"!=e.tagName)for(var t=document.getElementsByTagName("script"),n=t.length;n--;){if(t[n].id=='vite-legacy-polyfill'){e=t[n];break}}var s=document.createElement("script");s.src=e.src,s.onload=function(){!function(){var e=document.getElementById('vite-legacy-entry');if(!e||"SCRIPT"!=e.tagName)for(var t=document.getElementsByTagName("script"),n=t.length;n--;){if(t[n].id=='vite-legacy-entry'){e=t[n];break}}System.import(e.getAttribute('data-src'))}()},document.body.appendChild(s)}();</script>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <!-- Se ve solo hasta que arranca la app. Si no arranca, muestra por qué (en vez de una pantalla en blanco). -->
+      <div id="boot" style="min-height:100vh;background:#14213D;color:#fff;font-family:system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center">
+        <svg viewBox="0 0 512 512" width="64" height="64" aria-hidden="true"><circle cx="256" cy="256" r="150" fill="none" stroke="#F4A300" stroke-width="40"/><circle cx="256" cy="256" r="70" fill="#F4A300"/></svg>
+        <p style="margin:0;color:#c9d3e4">Cargando ViewIT…</p>
+      </div>
+    </div>
+    <script>
+      (function () {
+        var errs = [];
+        function esc(t) {
+          return String(t).replace(/[&<>]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]; });
+        }
+        function show(final) {
+          var b = document.getElementById('boot');
+          if (!b) return; // la app ya arrancó
+          if (!final && !errs.length) return;
+          b.innerHTML =
+            '<h1 style="margin:0;color:#F4A300;font-size:1.4rem">ViewIT no pudo arrancar</h1>' +
+            '<p style="margin:0;color:#c9d3e4;max-width:24rem">Toma una captura de esta pantalla y mándasela al administrador. ' +
+            'Si estás en la app, prueba a actualizar "Android System WebView" en Play Store.</p>' +
+            '<pre style="white-space:pre-wrap;text-align:left;font-size:12px;background:#0b1428;padding:10px;border-radius:8px;max-width:100%">' +
+            esc((errs.length ? errs.join('\n') : 'No arrancó en 15 segundos y no hubo errores.') + '\n\n' + navigator.userAgent) +
+            '</pre><button onclick="location.reload()" style="border:0;border-radius:10px;background:#F4A300;color:#3a2600;font-weight:700;padding:12px 24px">Volver a intentar</button>';
+        }
+        window.addEventListener('error', function (e) {
+          var t = e.target;
+          errs.push(t && t.src ? 'No cargó: ' + t.src : (e.message || 'Error') + ' (' + (e.filename || '') + ':' + (e.lineno || '') + ')');
+          show();
+        }, true);
+        window.addEventListener('unhandledrejection', function (e) {
+          errs.push('Promesa: ' + ((e.reason && e.reason.message) || e.reason));
+          show();
+        });
+        setTimeout(function () { show(true); }, 15000);
+      })();
+    </script>
+    <script nomodule>!function(){var e=document,t=e.createElement("script");if(!("noModule"in t)&&"onbeforeload"in t){var n=!1;e.addEventListener("beforeload",(function(e){if(e.target===t)n=!0;else if(!e.target.hasAttribute("nomodule")||!n)return;e.preventDefault()}),!0),t.type="module",t.src=".",e.head.appendChild(t),t.remove()}}();</script>
+    <script nomodule crossorigin id="vite-legacy-polyfill" src="/assets/polyfills-legacy-CRrdHlRn.js"></script>
+    <script nomodule crossorigin id="vite-legacy-entry" data-src="/assets/index-legacy-BPzoJ0YO.js">!function(){var e=document.getElementById('vite-legacy-entry');if(!e||"SCRIPT"!=e.tagName)for(var t=document.getElementsByTagName("script"),n=t.length;n--;){if(t[n].id=='vite-legacy-entry'){e=t[n];break}}System.import(e.getAttribute('data-src'))}()</script>
   </body>
 </html>
