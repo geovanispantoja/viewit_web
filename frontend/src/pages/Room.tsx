@@ -42,6 +42,8 @@ export default function Room({ id }: { id: string }) {
   const [lowBalance, setLowBalance] = useState<number | null>(null);
   const [mb, setMb] = useState(0);
   const [micOn, setMicOn] = useState(false);
+  const micActual = () =>
+    roleRef.current === 'streamer' ? !!micRef.current && !micRef.current.isMuted : !!lk.current?.localParticipant.isMicrophoneEnabled;
   const [facing, setFacing] = useState<'environment' | 'user'>('environment');
   const [now, setNow] = useState(Date.now());
   const [confirmEnd, setConfirmEnd] = useState(false);
@@ -170,7 +172,10 @@ export default function Room({ id }: { id: string }) {
         if (!cancelled) setError(e.message);
       }
     })();
-    const tick = setInterval(() => setNow(Date.now()), 1000);
+    const tick = setInterval(() => {
+      setNow(Date.now());
+      setMicOn(micActual()); // el botón dice siempre lo que de verdad pasa con el micrófono
+    }, 1000);
     return () => {
       cancelled = true;
       clearInterval(tick);
@@ -253,15 +258,35 @@ export default function Room({ id }: { id: string }) {
     return { facingMode, resolution: { width: p.width, height: p.height, frameRate: p.fps }, ...(withZoom ? { zoom: true } : {}) } as any;
   }
 
-  /** Reinicia la cámara (otra calidad u otra cámara) y vuelve a poner la vista previa en marcha. */
+  /**
+   * Reabre la cámara (otra calidad u otra cámara) y la cambia en la transmisión sin cortarla.
+   * Primero se suelta la cámara actual: en Android no se pueden abrir las dos a la vez.
+   * No se usa restartTrack de LiveKit: le pasaba el permiso de zoom donde no va y la cámara quedaba en negro.
+   */
   async function restartCam(facingMode: string, p: ReturnType<typeof preset>) {
     const cam = camRef.current;
     if (!cam) return;
-    try {
-      await cam.restartTrack(camOptions(facingMode, p));
-    } catch {
-      await cam.restartTrack(camOptions(facingMode, p, false)); // sin pedir zoom
+    cam.mediaStreamTrack?.stop();
+    const base = { width: { ideal: p.width }, height: { ideal: p.height }, frameRate: { ideal: p.fps } };
+    const tries: MediaTrackConstraints[] = [
+      { ...base, facingMode: { exact: facingMode }, ...(isNative ? {} : ({ zoom: true } as any)) },
+      { ...base, facingMode: { exact: facingMode } },
+      { ...base, facingMode },
+    ];
+    let track: MediaStreamTrack | null = null;
+    for (const video of tries) {
+      try {
+        track = (await navigator.mediaDevices.getUserMedia({ video })).getVideoTracks()[0];
+        break;
+      } catch {
+        /* probar la siguiente forma */
+      }
     }
+    if (!track) {
+      toast('No se pudo abrir la cámara. Prueba otra vez.', 'error');
+      return;
+    }
+    await cam.replaceTrack(track, true);
     resumePreview();
   }
 
