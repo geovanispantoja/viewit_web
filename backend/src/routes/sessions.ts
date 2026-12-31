@@ -120,7 +120,7 @@ export default async function sessionRoutes(app: FastifyInstance) {
     ]);
     const isClient = s.client_id === req.user.id;
     const other = await one('SELECT display_name FROM users WHERE id = $1', [isClient ? s.streamer_id : s.client_id]);
-    const out: any = { ...s, request: r, my_role: isClient ? 'client' : 'streamer', other_name: other?.display_name };
+    const out: any = { ...s, request: r, my_role: isClient ? 'client' : 'streamer', other_name: other?.display_name, server_now: Date.now() };
     if (isClient && s.status !== 'ended') {
       out.streamer_location = await one('SELECT lat, lng, accuracy_m, updated_at FROM presence WHERE user_id = $1', [
         s.streamer_id,

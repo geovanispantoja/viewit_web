@@ -1401,13 +1401,13 @@ blockquote {
 }
 
 /* Zoom por niveles */
-.stage video.dz-anim {
-  transition: transform 0.3s ease-out;
-}
-@media (prefers-reduced-motion: reduce) {
-  .stage video.dz-anim {
-    transition: none;
-  }
+.dz-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: none;
+  pointer-events: none;
 }
 .zoom-steps {
   display: flex;
@@ -1445,4 +1445,17 @@ blockquote {
 }
 .zoom-steps-row button:disabled {
   opacity: 0.35;
+}
+
+/* Pantalla que falló */
+.crash {
+  gap: 12px;
+  padding: calc(24px + var(--safe-t)) 20px 24px;
+  text-align: center;
+}
+.crash pre {
+  max-width: 100%;
+  white-space: pre-wrap;
+  font-size: 0.8rem;
+  color: var(--red);
 }

@@ -12,6 +12,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { get, post, type QualityLevel, type SessionRow } from '../api';
 import { CATEGORY_LABELS, cup, END_REASONS, mmss, QUALITY_LABELS, REPORT_REASONS } from '../format';
 import { keepAwake, navigate, useBus, useStore } from '../store';
+import { isNative } from '../native';
 
 interface Detail extends SessionRow {
   my_role: 'client' | 'streamer';
@@ -68,6 +69,78 @@ export default function Room({ id }: { id: string }) {
   const pinchStart = useRef<{ d: number; s: number } | null>(null);
   const lastTap = useRef(0);
   const lastWheel = useRef(0);
+  const skewRef = useRef(0); // hora del servidor menos hora del teléfono
+  const dzCanvas = useRef<HTMLCanvasElement>(null);
+  const dzTarget = useRef(dz);
+  dzTarget.current = dz;
+  const dzAnimRef = useRef(dzAnim);
+  dzAnimRef.current = dzAnim;
+
+  // Si el video se pausa solo (Android lo hace al cambiar de cámara o al volver a la app), reanudarlo.
+  // Si Android cortó la cámara mientras la app estaba atrás, abrirla otra vez.
+  useEffect(() => {
+    const v = videoEl.current;
+    const onPause = () => {
+      if (!document.hidden) setTimeout(() => videoEl.current?.paused && videoEl.current.play().catch(() => {}), 300);
+    };
+    v?.addEventListener('pause', onPause);
+    const onVis = () => {
+      if (document.hidden) return;
+      const cam = camRef.current;
+      if (cam && cam.mediaStreamTrack?.readyState === 'ended' && qualityRef.current !== 'audio')
+        restartCam(facingRef.current, preset(qualityRef.current)).catch(() => {});
+      else resumePreview();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      v?.removeEventListener('pause', onPause);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  });
+
+  // Dibuja el zoom digital del cliente en el lienzo (con un paso suave cuando viene de un botón)
+  useEffect(() => {
+    let raf = 0;
+    const cur = { s: 1, x: 0, y: 0 };
+    const tick = () => {
+      raf = requestAnimationFrame(tick);
+      const cv = dzCanvas.current;
+      const v = videoEl.current;
+      if (!cv || !v) return;
+      const t = dzTarget.current;
+      if (dzAnimRef.current) {
+        cur.s += (t.s - cur.s) * 0.22;
+        cur.x += (t.x - cur.x) * 0.22;
+        cur.y += (t.y - cur.y) * 0.22;
+        if (Math.abs(t.s - cur.s) < 0.005) Object.assign(cur, t);
+      } else Object.assign(cur, t);
+      const show = cur.s > 1.001 && v.videoWidth > 0;
+      cv.style.display = show ? 'block' : 'none';
+      if (!show) return;
+      const cw = cv.clientWidth;
+      const ch = cv.clientHeight;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      if (cv.width !== Math.round(cw * dpr) || cv.height !== Math.round(ch * dpr)) {
+        cv.width = Math.round(cw * dpr);
+        cv.height = Math.round(ch * dpr);
+      }
+      const ctx = cv.getContext('2d');
+      if (!ctx) return;
+      // Igual que object-fit: contain, luego mover y ampliar desde el centro
+      const k = Math.min(cw / v.videoWidth, ch / v.videoHeight);
+      const dw = v.videoWidth * k;
+      const dh = v.videoHeight * k;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, cw, ch);
+      ctx.translate(cw / 2 + cur.x, ch / 2 + cur.y);
+      ctx.scale(cur.s, cur.s);
+      ctx.translate(-cw / 2, -ch / 2);
+      ctx.drawImage(v, (cw - dw) / 2, (ch - dh) / 2, dw, dh);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, []);
 
   // Mensaje nuevo: bajar el chat hasta el último
   useEffect(() => {
@@ -85,6 +158,8 @@ export default function Room({ id }: { id: string }) {
       try {
         const det = await get<Detail>(`/api/sessions/${id}`);
         if (cancelled) return;
+        // El reloj del teléfono puede estar mal: se cuenta con la hora del servidor
+        if (typeof (det as any).server_now === 'number') skewRef.current = (det as any).server_now - Date.now();
         setD(det);
         roleRef.current = det.my_role;
         qualityRef.current = det.quality;
@@ -173,6 +248,32 @@ export default function Room({ id }: { id: string }) {
     return p[level];
   }
 
+  /** Opciones de la cámara. El permiso de zoom solo en el navegador: en la app de Android no existe. */
+  function camOptions(facingMode: string, p: ReturnType<typeof preset>, withZoom = !isNative) {
+    return { facingMode, resolution: { width: p.width, height: p.height, frameRate: p.fps }, ...(withZoom ? { zoom: true } : {}) } as any;
+  }
+
+  /** Reinicia la cámara (otra calidad u otra cámara) y vuelve a poner la vista previa en marcha. */
+  async function restartCam(facingMode: string, p: ReturnType<typeof preset>) {
+    const cam = camRef.current;
+    if (!cam) return;
+    try {
+      await cam.restartTrack(camOptions(facingMode, p));
+    } catch {
+      await cam.restartTrack(camOptions(facingMode, p, false)); // sin pedir zoom
+    }
+    resumePreview();
+  }
+
+  /** En Android, al cambiar la cámara el <video> se queda en pausa (icono de play): se reanuda. */
+  function resumePreview() {
+    const v = videoEl.current;
+    const cam = camRef.current;
+    if (!v) return;
+    if (cam && roleRef.current === 'streamer') cam.attach(v);
+    if (v.paused) v.play().catch(() => {});
+  }
+
   async function startPublishing(det: Detail) {
     const room = lk.current!;
     const level = det.quality;
@@ -181,7 +282,7 @@ export default function Room({ id }: { id: string }) {
       audio: { echoCancellation: true, noiseSuppression: true },
       video: det.request.audio_only
         ? false
-        : ({ facingMode: facingRef.current, resolution: { width: p.width, height: p.height, frameRate: p.fps }, zoom: true } as any),
+        : camOptions(facingRef.current, p),
     });
     for (const tr of tracks) {
       if (tr instanceof LocalVideoTrack) {
@@ -218,7 +319,7 @@ export default function Room({ id }: { id: string }) {
       if (cam.isMuted) await cam.unmute();
       setHasVideo(true);
       const p = preset(level);
-      await cam.restartTrack({ facingMode: facingRef.current, resolution: { width: p.width, height: p.height, frameRate: p.fps }, zoom: true } as any);
+      await restartCam(facingRef.current, p);
       if (zoomRef.current > 1) await applyZoom(zoomRef.current); // reiniciar la cámara borra el zoom
       const sender = cam.sender;
       if (sender) {
@@ -365,7 +466,7 @@ export default function Room({ id }: { id: string }) {
     setFacing(next);
     facingRef.current = next;
     const p = preset(qualityRef.current);
-    await camRef.current?.restartTrack({ facingMode: next, resolution: { width: p.width, height: p.height, frameRate: p.fps }, zoom: true } as any);
+    await restartCam(next, p);
     zoomRef.current = 1;
     setZoom(1);
     sendZoomCaps(); // la otra cámara puede tener otro zoom (o ninguno)
@@ -474,7 +575,7 @@ export default function Room({ id }: { id: string }) {
   if (!d) return <div className="center-page muted">Abriendo la transmisión…</div>;
   if (d.status === 'ended') return <Summary d={d} />;
 
-  const liveSec = d.live_at ? (now - new Date(d.live_at).getTime()) / 1000 : 0;
+  const liveSec = d.live_at ? Math.max(0, (now + skewRef.current - new Date(d.live_at).getTime()) / 1000) : 0;
   const net = Math.floor(d.charged_cents * (1 - d.fee_bps / 10000));
   const levels = (config?.quality_levels ?? ['auto', 'audio', '240p', '360p', '480p']).filter((l) => !audioOnlyReq || l === 'audio');
   const curPreset = d.quality !== 'auto' ? config?.quality_presets[d.quality] : undefined;
@@ -494,9 +595,11 @@ export default function Room({ id }: { id: string }) {
           autoPlay
           playsInline
           muted={isStreamer}
-          className={[isStreamer && facing === 'user' ? 'mirror' : '', !isStreamer && dzAnim ? 'dz-anim' : ''].join(' ').trim()}
-          style={!isStreamer ? { transform: `translate(${dz.x}px, ${dz.y}px) scale(${dz.s})` } : undefined}
+          className={isStreamer && facing === 'user' ? 'mirror' : ''}
         />
+        {/* Zoom digital: se dibuja el video ampliado en un lienzo. En la app de Android,
+            ampliar el <video> con CSS deja la pantalla en blanco. */}
+        {!isStreamer && <canvas ref={dzCanvas} className="dz-canvas" aria-hidden="true" />}
         {!isStreamer && dz.s > 1 && (
           <button
             className="dz-reset"

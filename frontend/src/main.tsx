@@ -4,12 +4,15 @@ import 'leaflet/dist/leaflet.css';
 import './styles.css';
 import { createRoot } from 'react-dom/client';
 import App from './App';
+import ErrorBoundary from './ErrorBoundary';
 import { StoreProvider } from './store';
 
 createRoot(document.getElementById('root')!).render(
-  <StoreProvider>
-    <App />
-  </StoreProvider>,
+  <ErrorBoundary>
+    <StoreProvider>
+      <App />
+    </StoreProvider>
+  </ErrorBoundary>,
 );
 
 // Guardar la app en el teléfono (solo en producción, para no estorbar en desarrollo)
