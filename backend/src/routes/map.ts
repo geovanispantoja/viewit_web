@@ -58,6 +58,30 @@ export default async function mapRoutes(app: FastifyInstance) {
     return { ...row, pending_request: pending ?? null };
   });
 
+  /**
+   * La app Android pregunta aquí cada pocos segundos, desde Java, aunque la página esté congelada
+   * en segundo plano. Mantiene al transmisor visible y devuelve el pedido pendiente, si lo hay.
+   */
+  app.get('/api/presence/pending', { preHandler: requireUser }, async (req) => {
+    const pr = await one<{ in_service: boolean }>(
+      `UPDATE presence SET native = true,
+              background_until = GREATEST(COALESCE(background_until, now()), now() + make_interval(mins => $2))
+        WHERE user_id = $1 AND in_service
+        RETURNING in_service`,
+      [req.user.id, BACKGROUND_MAX_MIN],
+    );
+    if (!pr) return { in_service: false, pending_request: null };
+    const pending = await one(
+      `SELECT r.id, r.description, c.display_name AS client_name,
+              GREATEST(0, EXTRACT(EPOCH FROM r.expires_at - now()))::int AS expires_in_sec
+         FROM requests r JOIN users c ON c.id = r.client_id
+        WHERE r.streamer_id = $1 AND r.status = 'pending' AND r.expires_at > now()
+        ORDER BY r.created_at DESC LIMIT 1`,
+      [req.user.id],
+    );
+    return { in_service: true, pending_request: pending ?? null };
+  });
+
   app.delete('/api/presence', { preHandler: requireUser }, async (req) => {
     await q('UPDATE presence SET in_service = false, background_until = NULL, updated_at = now() WHERE user_id = $1', [req.user.id]);
     return { in_service: false };

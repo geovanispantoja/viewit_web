@@ -100,3 +100,42 @@ export async function nativeNotify(n: { title: string; body: string; urgent?: bo
     ],
   }).catch(() => {});
 }
+
+// ── Avisos de pedidos desde Java (app 1.0.6 en adelante) ──
+// Con la app en segundo plano Android congela la página; el plugin nativo pregunta al servidor
+// cada pocos segundos y muestra la notificación del pedido aunque la página no corra.
+const PEDIDOS = plugin('ViewitPedidos');
+export const hasNativePedidos: boolean = !!PEDIDOS && !!cap?.isPluginAvailable?.('ViewitPedidos');
+
+export async function startNativePedidos(token: string | null) {
+  if (!hasNativePedidos || !token) return;
+  await PEDIDOS!.start({ url: location.origin, token }).catch(() => {});
+  // Una vez: pedir que Android no duerma a ViewIT por ahorro de batería
+  try {
+    const { unrestricted } = await PEDIDOS!.batteryStatus();
+    if (!unrestricted && localStorage.getItem('viewit_battery_asked') !== '1') {
+      localStorage.setItem('viewit_battery_asked', '1');
+      await PEDIDOS!.askBatteryExemption();
+    }
+  } catch {
+    /* sin datos de batería */
+  }
+}
+
+export async function stopNativePedidos() {
+  if (hasNativePedidos) await PEDIDOS!.stop().catch(() => {});
+}
+
+/** true si Android puede dormir a ViewIT (ahorro de batería activo). null si no se sabe. */
+export async function batteryRestricted(): Promise<boolean | null> {
+  if (!hasNativePedidos) return null;
+  try {
+    return !(await PEDIDOS!.batteryStatus()).unrestricted;
+  } catch {
+    return null;
+  }
+}
+
+export async function askBatteryExemption() {
+  if (hasNativePedidos) await PEDIDOS!.askBatteryExemption().catch(() => {});
+}
