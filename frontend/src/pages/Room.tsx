@@ -17,8 +17,18 @@ import { isNative } from '../native';
 interface Detail extends SessionRow {
   my_role: 'client' | 'streamer';
   other_name?: string;
-  request: { category: string; description: string; target_lat: number | null; target_lng: number | null; audio_only: boolean };
-  streamer_location?: { lat: number; lng: number; accuracy_m: number | null } | null;
+  request: {
+    category: string;
+    description: string;
+    target_lat: number | null;
+    target_lng: number | null;
+    audio_only: boolean;
+  };
+  streamer_location?: {
+    lat: number;
+    lng: number;
+    accuracy_m: number | null;
+  } | null;
 }
 interface Chat {
   mine: boolean;
@@ -47,6 +57,31 @@ export default function Room({ id }: { id: string }) {
   const [facing, setFacing] = useState<'environment' | 'user'>('environment');
   const [now, setNow] = useState(Date.now());
   const [confirmEnd, setConfirmEnd] = useState(false);
+  const [panelHidden, setPanelHidden] = useState(false); // solo la cámara a pantalla completa
+  const [typing, setTyping] = useState(false); // teclado abierto para el chat
+  const [unread, setUnread] = useState<string | null>(null); // último mensaje recibido con el panel oculto
+  const panelHiddenRef = useRef(false);
+  panelHiddenRef.current = panelHidden;
+  const roomEl = useRef<HTMLDivElement>(null);
+
+  // Con el teclado abierto, la sala ocupa solo lo que queda visible (Chrome y la app no siempre la encogen)
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const fit = () => {
+      const el = roomEl.current;
+      if (!el) return;
+      const covered = window.innerHeight - vv.height > 80; // teclado abierto
+      el.style.height = covered ? `${vv.height}px` : '';
+      el.style.transform = covered && vv.offsetTop ? `translateY(${vv.offsetTop}px)` : '';
+    };
+    vv.addEventListener('resize', fit);
+    vv.addEventListener('scroll', fit);
+    return () => {
+      vv.removeEventListener('resize', fit);
+      vv.removeEventListener('scroll', fit);
+    };
+  }, []);
 
   const lk = useRef<LkRoom | null>(null);
   const videoEl = useRef<HTMLVideoElement>(null);
@@ -60,7 +95,11 @@ export default function Room({ id }: { id: string }) {
   const chatBox = useRef<HTMLDivElement>(null);
 
   // Zoom de la cámara del transmisor (si el teléfono lo permite), controlado por los dos
-  const [zoomCaps, setZoomCaps] = useState<{ min: number; max: number; step: number } | null>(null);
+  const [zoomCaps, setZoomCaps] = useState<{
+    min: number;
+    max: number;
+    step: number;
+  } | null>(null);
   const [zoom, setZoom] = useState(1);
   const zoomRef = useRef(1);
   const zoomSendTimer = useRef<number | null>(null);
@@ -188,7 +227,10 @@ export default function Room({ id }: { id: string }) {
 
   async function connect(det: Detail) {
     const t = await post<{ url: string; token: string }>(`/api/sessions/${det.id}/token`);
-    const room = new LkRoom({ adaptiveStream: det.my_role === 'client', dynacast: false });
+    const room = new LkRoom({
+      adaptiveStream: det.my_role === 'client',
+      dynacast: false,
+    });
     lk.current = room;
 
     room.on(RoomEvent.ConnectionStateChanged, setConn);
@@ -215,6 +257,7 @@ export default function Room({ id }: { id: string }) {
         const msg = JSON.parse(dec.decode(payload));
         if (msg.t === 'chat' && typeof msg.text === 'string') {
           setChat((c) => [...c.slice(-30), { mine: false, text: msg.text.slice(0, 300) }]);
+          if (panelHiddenRef.current) setUnread(msg.text.slice(0, 300));
           navigator.vibrate?.(120);
         }
         if (msg.t === 'quality' && roleRef.current === 'streamer') applyQuality(msg.level);
@@ -255,7 +298,11 @@ export default function Room({ id }: { id: string }) {
 
   /** Opciones de la cámara. El permiso de zoom solo en el navegador: en la app de Android no existe. */
   function camOptions(facingMode: string, p: ReturnType<typeof preset>, withZoom = !isNative) {
-    return { facingMode, resolution: { width: p.width, height: p.height, frameRate: p.fps }, ...(withZoom ? { zoom: true } : {}) } as any;
+    return {
+      facingMode,
+      resolution: { width: p.width, height: p.height, frameRate: p.fps },
+      ...(withZoom ? { zoom: true } : {}),
+    } as any;
   }
 
   /**
@@ -267,9 +314,17 @@ export default function Room({ id }: { id: string }) {
     const cam = camRef.current;
     if (!cam) return;
     cam.mediaStreamTrack?.stop();
-    const base = { width: { ideal: p.width }, height: { ideal: p.height }, frameRate: { ideal: p.fps } };
+    const base = {
+      width: { ideal: p.width },
+      height: { ideal: p.height },
+      frameRate: { ideal: p.fps },
+    };
     const tries: MediaTrackConstraints[] = [
-      { ...base, facingMode: { exact: facingMode }, ...(isNative ? {} : ({ zoom: true } as any)) },
+      {
+        ...base,
+        facingMode: { exact: facingMode },
+        ...(isNative ? {} : ({ zoom: true } as any)),
+      },
       { ...base, facingMode: { exact: facingMode } },
       { ...base, facingMode },
     ];
@@ -305,9 +360,7 @@ export default function Room({ id }: { id: string }) {
     const p = preset(level);
     const tracks = await createLocalTracks({
       audio: { echoCancellation: true, noiseSuppression: true },
-      video: det.request.audio_only
-        ? false
-        : camOptions(facingRef.current, p),
+      video: det.request.audio_only ? false : camOptions(facingRef.current, p),
     });
     for (const tr of tracks) {
       if (tr instanceof LocalVideoTrack) {
@@ -322,7 +375,10 @@ export default function Room({ id }: { id: string }) {
       } else if (tr instanceof LocalAudioTrack) {
         micRef.current = tr;
         setMicOn(true);
-        await room.localParticipant.publishTrack(tr, { source: Track.Source.Microphone, dtx: true });
+        await room.localParticipant.publishTrack(tr, {
+          source: Track.Source.Microphone,
+          dtx: true,
+        });
       }
     }
     if (level === 'audio') await applyQuality('audio');
@@ -468,7 +524,11 @@ export default function Room({ id }: { id: string }) {
     if (!el || s === 1) return { s: 1, x: 0, y: 0 };
     const mx = ((s - 1) * el.clientWidth) / 2;
     const my = ((s - 1) * el.clientHeight) / 2;
-    return { s, x: Math.min(mx, Math.max(-mx, n.x)), y: Math.min(my, Math.max(-my, n.y)) };
+    return {
+      s,
+      x: Math.min(mx, Math.max(-mx, n.x)),
+      y: Math.min(my, Math.max(-my, n.y)),
+    };
   }
   function onPointerDown(e: React.PointerEvent) {
     if (isStreamer || (e.target as HTMLElement).closest('button')) return;
@@ -494,9 +554,20 @@ export default function Room({ id }: { id: string }) {
     if (pointers.current.size === 2 && pinchStart.current) {
       const [a, b] = [...pointers.current.values()];
       const d = Math.hypot(a.x - b.x, a.y - b.y);
-      setDz((z) => clampDz({ ...z, s: pinchStart.current!.s * (d / pinchStart.current!.d) }));
+      setDz((z) =>
+        clampDz({
+          ...z,
+          s: pinchStart.current!.s * (d / pinchStart.current!.d),
+        }),
+      );
     } else if (pointers.current.size === 1 && dz.s > 1) {
-      setDz((z) => clampDz({ ...z, x: z.x + (e.clientX - prev.x), y: z.y + (e.clientY - prev.y) }));
+      setDz((z) =>
+        clampDz({
+          ...z,
+          x: z.x + (e.clientX - prev.x),
+          y: z.y + (e.clientY - prev.y),
+        }),
+      );
     }
   }
   function onPointerUp(e: React.PointerEvent) {
@@ -558,7 +629,11 @@ export default function Room({ id }: { id: string }) {
     if (!text) return;
     input.value = '';
     setChat((c) => [...c.slice(-30), { mine: true, text }]);
-    await lk.current?.localParticipant.publishData(enc.encode(JSON.stringify({ t: 'chat', text })), { reliable: true }).catch(() => {});
+    await lk.current?.localParticipant
+      .publishData(enc.encode(JSON.stringify({ t: 'chat', text })), {
+        reliable: true,
+      })
+      .catch(() => {});
   }
 
   async function end() {
@@ -632,7 +707,7 @@ export default function Room({ id }: { id: string }) {
   const curPreset = d.quality !== 'auto' ? config?.quality_presets[d.quality] : undefined;
 
   return (
-    <div className="room">
+    <div ref={roomEl} className={`room ${panelHidden ? 'panel-hidden' : ''} ${typing ? 'typing' : ''}`}>
       <div
         className={`stage ${isStreamer ? '' : 'zoomable'}`}
         onPointerDown={onPointerDown}
@@ -641,13 +716,7 @@ export default function Room({ id }: { id: string }) {
         onPointerCancel={onPointerUp}
         onWheel={onWheel}
       >
-        <video
-          ref={videoEl}
-          autoPlay
-          playsInline
-          muted={isStreamer}
-          className={isStreamer && facing === 'user' ? 'mirror' : ''}
-        />
+        <video ref={videoEl} autoPlay playsInline muted={isStreamer} className={isStreamer && facing === 'user' ? 'mirror' : ''} />
         {/* Zoom digital: se dibuja el video ampliado en un lienzo. En la app de Android,
             ampliar el <video> con CSS deja la pantalla en blanco. */}
         {!isStreamer && <canvas ref={dzCanvas} className="dz-canvas" aria-hidden="true" />}
@@ -678,9 +747,7 @@ export default function Room({ id }: { id: string }) {
         <div className="meter" aria-live="off">
           <span className={`meter-dot ${d.status === 'live' ? 'on' : ''}`} />
           <span className="meter-time">{d.status === 'live' ? mmss(liveSec) : 'Conectando'}</span>
-          <span className="meter-money">
-            {isStreamer ? `+${cup(net)}` : cup(d.charged_cents)}
-          </span>
+          <span className="meter-money">{isStreamer ? `+${cup(net)}` : cup(d.charged_cents)}</span>
         </div>
         {conn === ConnectionState.Reconnecting && <div className="stage-banner">Señal débil, reconectando…</div>}
         {lowBalance !== null && !isStreamer && (
@@ -695,108 +762,182 @@ export default function Room({ id }: { id: string }) {
         )}
       </div>
 
-      <div className="room-panel">
-        <div className="room-who">
-          <strong>{isStreamer ? `Transmites para ${d.other_name}` : d.other_name}</strong>
-          <span className="muted">
-            {CATEGORY_LABELS[d.request.category]}. {cup(d.price_per_min_cents)}/min
-          </span>
-        </div>
-        <p className="room-ask">{d.request.description}</p>
-
-        {isStreamer ? (
-          <>
-            <p className="muted small">
-              El cliente pidió: <strong>{QUALITY_LABELS[d.quality]}</strong>. Gastado: {mb.toFixed(1).replace('.', ',')} MB
-              {curPreset && ` (unos ${String(curPreset.mb_per_min).replace('.', ',')} MB/min)`}
-            </p>
-            {d.request.target_lat != null && (
-              <a
-                className="link small"
-                target="_blank"
-                rel="noreferrer"
-                href={`https://www.openstreetmap.org/?mlat=${d.request.target_lat}&mlon=${d.request.target_lng}#map=17/${d.request.target_lat}/${d.request.target_lng}`}
-              >
-                Ver en el mapa el punto que pide
-              </a>
-            )}
-          </>
-        ) : (
-          <>
-            <div className="chips" role="radiogroup" aria-label="Calidad del video">
-              {levels.map((l) => (
-                <button key={l} role="radio" aria-checked={d.quality === l} className={d.quality === l ? 'on' : ''} onClick={() => chooseQuality(l)}>
-                  {QUALITY_LABELS[l]}
-                </button>
-              ))}
-            </div>
-            <p className="muted small">
-              Si el video se traba, baja la calidad. Datos usados: {mb.toFixed(1).replace('.', ',')} MB. Saldo: {cup(wallet.balance_cents + wallet.held_cents)}
-            </p>
-          </>
-        )}
-
-        {hasVideo && (cameraZoom || !isStreamer) && (
-          <div className="zoom-steps" role="group" aria-label="Zoom">
-            <span className="zoom-steps-label">
-              {cameraZoom ? (isStreamer ? 'Zoom de tu cámara' : `Zoom de la cámara de ${d.other_name ?? 'el transmisor'}`) : 'Ampliar el video'}
-            </span>
-            <div className="zoom-steps-row">
-              <button type="button" className="zoom-btn" onClick={() => stepZoom(-1)} disabled={curZoom <= zoomSteps[0] + 0.05} aria-label="Alejar">
-                −
-              </button>
-              {zoomSteps.map((x) => (
-                <button
-                  type="button"
-                  key={x}
-                  className={`zoom-lvl ${Math.abs(curZoom - x) < 0.05 ? 'on' : ''}`}
-                  onClick={() => goZoom(x)}
-                  aria-pressed={Math.abs(curZoom - x) < 0.05}
-                >
-                  ×{String(Math.round(x * 10) / 10).replace('.', ',')}
-                </button>
-              ))}
-              <button
-                type="button"
-                className="zoom-btn"
-                onClick={() => stepZoom(1)}
-                disabled={curZoom >= zoomSteps[zoomSteps.length - 1] - 0.05}
-                aria-label="Acercar"
-              >
-                +
-              </button>
-            </div>
-            {!cameraZoom && <small className="muted">Su cámara no tiene zoom: se amplía el video que ya llega. También puedes pellizcarlo.</small>}
-          </div>
-        )}
-
-        <div className="chat" aria-live="polite" ref={chatBox}>
-          {chat.length === 0 && (
-            <div className="chat-empty">{isStreamer ? 'Aquí verás lo que te escriba el cliente.' : 'Escríbele para guiarlo: hacia dónde caminar, qué enfocar.'}</div>
-          )}
-          {chat.map((m, i) => (
-            <p key={i} className={m.mine ? 'mine' : ''}>
-              {m.text}
-            </p>
-          ))}
-        </div>
-        <form className="chat-form" onSubmit={send}>
-          <input name="msg" maxLength={300} placeholder={isStreamer ? 'Escríbele al cliente' : 'Ej.: camina hacia la esquina'} aria-label="Mensaje" autoComplete="off" />
-          <button className="btn">Enviar</button>
-        </form>
-
-        <div className="row room-actions">
-          <button className={`btn ${micOn ? '' : 'btn-ghost'}`} onClick={toggleMic} aria-pressed={micOn}>
-            {micOn ? 'Silenciar' : 'Hablar'}
-          </button>
-          {isStreamer && !audioOnlyReq && (
-            <button className="btn btn-ghost" onClick={flipCamera}>
-              Cambiar cámara
+      {panelHidden && (
+        <div className="panel-peek">
+          {unread && (
+            <button
+              className="peek-msg"
+              onClick={() => {
+                setPanelHidden(false);
+                setUnread(null);
+              }}
+            >
+              {unread}
             </button>
           )}
-          <button className="btn btn-danger grow" onClick={() => setConfirmEnd(true)}>
-            Terminar
+          <button
+            className="btn peek-btn"
+            onClick={() => {
+              setPanelHidden(false);
+              setUnread(null);
+            }}
+            aria-expanded="false"
+          >
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+              <path fill="currentColor" d="M7 14l5-5 5 5z" />
+            </svg>
+            Mostrar controles{unread ? ' y chat' : ''}
           </button>
+        </div>
+      )}
+
+      <div className="room-panel" hidden={panelHidden}>
+        <button
+          type="button"
+          className="panel-handle"
+          onClick={() => setPanelHidden(true)}
+          aria-expanded="true"
+          aria-label="Ocultar controles y ver solo la cámara"
+        >
+          <span />
+        </button>
+        <div className="room-scroll">
+          <div className="room-who">
+            <strong>{isStreamer ? `Transmites para ${d.other_name}` : d.other_name}</strong>
+            <span className="muted">
+              {CATEGORY_LABELS[d.request.category]}. {cup(d.price_per_min_cents)}/min
+            </span>
+          </div>
+          <p className="room-ask">{d.request.description}</p>
+
+          {isStreamer ? (
+            <>
+              <p className="muted small">
+                El cliente pidió: <strong>{QUALITY_LABELS[d.quality]}</strong>. Gastado: {mb.toFixed(1).replace('.', ',')} MB
+                {curPreset && ` (unos ${String(curPreset.mb_per_min).replace('.', ',')} MB/min)`}
+              </p>
+              {d.request.target_lat != null && (
+                <a
+                  className="link small"
+                  target="_blank"
+                  rel="noreferrer"
+                  href={`https://www.openstreetmap.org/?mlat=${d.request.target_lat}&mlon=${d.request.target_lng}#map=17/${d.request.target_lat}/${d.request.target_lng}`}
+                >
+                  Ver en el mapa el punto que pide
+                </a>
+              )}
+            </>
+          ) : (
+            <>
+              <div className="chips" role="radiogroup" aria-label="Calidad del video">
+                {levels.map((l) => (
+                  <button
+                    key={l}
+                    role="radio"
+                    aria-checked={d.quality === l}
+                    className={d.quality === l ? 'on' : ''}
+                    onClick={() => chooseQuality(l)}
+                  >
+                    {QUALITY_LABELS[l]}
+                  </button>
+                ))}
+              </div>
+              <p className="muted small">
+                Si el video se traba, baja la calidad. Datos usados: {mb.toFixed(1).replace('.', ',')} MB. Saldo:{' '}
+                {cup(wallet.balance_cents + wallet.held_cents)}
+              </p>
+            </>
+          )}
+
+          {hasVideo && (cameraZoom || !isStreamer) && (
+            <div className="zoom-steps" role="group" aria-label="Zoom">
+              <span className="zoom-steps-label">
+                {cameraZoom
+                  ? isStreamer
+                    ? 'Zoom de tu cámara'
+                    : `Zoom de la cámara de ${d.other_name ?? 'el transmisor'}`
+                  : 'Ampliar el video'}
+              </span>
+              <div className="zoom-steps-row">
+                <button
+                  type="button"
+                  className="zoom-btn"
+                  onClick={() => stepZoom(-1)}
+                  disabled={curZoom <= zoomSteps[0] + 0.05}
+                  aria-label="Alejar"
+                >
+                  −
+                </button>
+                {zoomSteps.map((x) => (
+                  <button
+                    type="button"
+                    key={x}
+                    className={`zoom-lvl ${Math.abs(curZoom - x) < 0.05 ? 'on' : ''}`}
+                    onClick={() => goZoom(x)}
+                    aria-pressed={Math.abs(curZoom - x) < 0.05}
+                  >
+                    ×{String(Math.round(x * 10) / 10).replace('.', ',')}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className="zoom-btn"
+                  onClick={() => stepZoom(1)}
+                  disabled={curZoom >= zoomSteps[zoomSteps.length - 1] - 0.05}
+                  aria-label="Acercar"
+                >
+                  +
+                </button>
+              </div>
+              {!cameraZoom && (
+                <small className="muted">Su cámara no tiene zoom: se amplía el video que ya llega. También puedes pellizcarlo.</small>
+              )}
+            </div>
+          )}
+
+          <div className="chat" aria-live="polite" ref={chatBox}>
+            {chat.length === 0 && (
+              <div className="chat-empty">
+                {isStreamer ? 'Aquí verás lo que te escriba el cliente.' : 'Escríbele para guiarlo: hacia dónde caminar, qué enfocar.'}
+              </div>
+            )}
+            {chat.map((m, i) => (
+              <p key={i} className={m.mine ? 'mine' : ''}>
+                {m.text}
+              </p>
+            ))}
+          </div>
+        </div>
+        <div className="room-bottom">
+          <form className="chat-form" onSubmit={send}>
+            <input
+              onFocus={() => setTyping(true)}
+              onBlur={(e) => {
+                const el = e.currentTarget;
+                setTimeout(() => setTyping(document.activeElement === el), 150);
+              }}
+              name="msg"
+              maxLength={300}
+              placeholder={isStreamer ? 'Escríbele al cliente' : 'Ej.: camina hacia la esquina'}
+              aria-label="Mensaje"
+              autoComplete="off"
+            />
+            <button className="btn">Enviar</button>
+          </form>
+
+          <div className="row room-actions">
+            <button className={`btn ${micOn ? '' : 'btn-ghost'}`} onClick={toggleMic} aria-pressed={micOn}>
+              {micOn ? 'Silenciar' : 'Hablar'}
+            </button>
+            {isStreamer && !audioOnlyReq && (
+              <button className="btn btn-ghost" onClick={flipCamera}>
+                Cambiar cámara
+              </button>
+            )}
+            <button className="btn btn-danger grow" onClick={() => setConfirmEnd(true)}>
+              Terminar
+            </button>
+          </div>
         </div>
       </div>
 
@@ -805,7 +946,9 @@ export default function Room({ id }: { id: string }) {
           <div className="modal" role="alertdialog" aria-modal="true" aria-labelledby="end-title">
             <h2 id="end-title">¿Terminar la transmisión?</h2>
             <p className="muted">
-              {isStreamer ? `Llevas ${d.minutes_charged} min cobrados.` : `Llevas ${d.minutes_charged} min (${cup(d.charged_cents)}). Lo retenido que sobre vuelve a tu saldo.`}
+              {isStreamer
+                ? `Llevas ${d.minutes_charged} min cobrados.`
+                : `Llevas ${d.minutes_charged} min (${cup(d.charged_cents)}). Lo retenido que sobre vuelve a tu saldo.`}
             </p>
             <div className="row">
               <button className="btn btn-ghost grow" onClick={() => setConfirmEnd(false)}>
@@ -836,7 +979,10 @@ function Summary({ d }: { d: Detail }) {
 
   async function rate() {
     try {
-      await post(`/api/sessions/${d.id}/rating`, { stars, comment: comment || undefined });
+      await post(`/api/sessions/${d.id}/rating`, {
+        stars,
+        comment: comment || undefined,
+      });
       setRated(true);
     } catch (e: any) {
       if (e.code === 'ya_valoraste') setRated(true);
@@ -879,12 +1025,25 @@ function Summary({ d }: { d: Detail }) {
           <p>¿Cómo fue con {d.other_name}?</p>
           <div className="stars" role="radiogroup" aria-label="Valoración">
             {[1, 2, 3, 4, 5].map((n) => (
-              <button key={n} role="radio" aria-checked={stars === n} aria-label={`${n} de 5`} className={n <= stars ? 'on' : ''} onClick={() => setStars(n)}>
+              <button
+                key={n}
+                role="radio"
+                aria-checked={stars === n}
+                aria-label={`${n} de 5`}
+                className={n <= stars ? 'on' : ''}
+                onClick={() => setStars(n)}
+              >
                 ★
               </button>
             ))}
           </div>
-          <input value={comment} onChange={(e) => setComment(e.target.value)} maxLength={300} placeholder="Comentario (opcional)" aria-label="Comentario" />
+          <input
+            value={comment}
+            onChange={(e) => setComment(e.target.value)}
+            maxLength={300}
+            placeholder="Comentario (opcional)"
+            aria-label="Comentario"
+          />
           <button className="btn btn-primary" disabled={!stars} onClick={rate}>
             Enviar valoración
           </button>
@@ -905,7 +1064,13 @@ function Summary({ d }: { d: Detail }) {
               ))}
             </select>
           </label>
-          <textarea value={details} onChange={(e) => setDetails(e.target.value)} rows={3} maxLength={1000} placeholder="Cuéntalo en pocas palabras" />
+          <textarea
+            value={details}
+            onChange={(e) => setDetails(e.target.value)}
+            rows={3}
+            maxLength={1000}
+            placeholder="Cuéntalo en pocas palabras"
+          />
           <div className="row">
             <button type="button" className="btn btn-ghost grow" onClick={() => setReporting(false)}>
               Cancelar
