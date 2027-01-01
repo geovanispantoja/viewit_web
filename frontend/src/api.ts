@@ -82,6 +82,9 @@ export interface StreamerProfile {
   show_exact: boolean;
   rating_sum: number;
   rating_count: number;
+  offer_title: string | null;
+  offer_category: string | null;
+  listed: boolean;
 }
 export interface NearStreamer {
   user_id: string;
@@ -96,6 +99,14 @@ export interface NearStreamer {
   rating: number | null;
   rating_count: number;
   bio: string | null;
+}
+/** Un transmisor en la lista «En servicio»: solo zona y distancia redondeada, nunca el punto exacto. */
+export interface ListedStreamer extends Omit<NearStreamer, 'distance_km'> {
+  distance_km: number | null;
+  offer_title: string;
+  offer_category: string | null;
+  zone_label: string | null;
+  busy: boolean;
 }
 export interface RequestRow {
   id: string;

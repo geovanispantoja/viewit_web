@@ -1,6 +1,6 @@
 import L from 'leaflet';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { get, post, type NearStreamer, type RequestRow } from '../api';
+import { get, post, type ListedStreamer, type NearStreamer, type RequestRow } from '../api';
 import { CATEGORY_LABELS, cup } from '../format';
 import { navigate, useStore } from '../store';
 
@@ -26,6 +26,18 @@ export default function MapPage() {
   const [selected, setSelected] = useState<NearStreamer | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [view, setView] = useState<'mapa' | 'lista'>(() => (sessionStorage.getItem('viewit_view') === 'lista' ? 'lista' : 'mapa'));
+  const [fromList, setFromList] = useState<ListedStreamer | null>(null);
+  function changeView(v: 'mapa' | 'lista') {
+    setView(v);
+    try {
+      sessionStorage.setItem('viewit_view', v);
+    } catch {
+      /* sin almacenamiento */
+    }
+    // Leaflet necesita recalcular el tamaño al volver a verse
+    if (v === 'mapa') setTimeout(() => map.current?.invalidateSize(), 50);
+  }
 
   // Crear el mapa una sola vez
   useEffect(() => {
@@ -111,7 +123,25 @@ export default function MapPage() {
   }
 
   return (
-    <div className="map-page">
+    <div className={`map-page view-${view}`}>
+      <div className="view-switch" role="tablist" aria-label="Cómo ver a los transmisores">
+        <button role="tab" aria-selected={view === 'mapa'} onClick={() => changeView('mapa')}>
+          Mapa
+        </button>
+        <button role="tab" aria-selected={view === 'lista'} onClick={() => changeView('lista')}>
+          En servicio
+        </button>
+      </div>
+      {view === 'lista' && <ListView center={map.current?.getCenter()} onPick={setFromList} myId={user?.id} />}
+      {fromList && (
+        <RequestSheet
+          streamer={{ ...fromList, distance_km: fromList.distance_km ?? 0 }}
+          target={L.latLng(fromList.approx_lat, fromList.approx_lng)}
+          fromList={fromList}
+          onClose={() => setFromList(null)}
+          isMe={fromList.user_id === user?.id}
+        />
+      )}
       <div ref={box} className="map" />
       <div className="crosshair" aria-hidden="true" />
       <PlaceSearch onPick={(lat, lng) => map.current?.setView([lat, lng], 16)} />
@@ -203,17 +233,19 @@ function PlaceSearch({ onPick }: { onPick: (lat: number, lng: number) => void })
 function RequestSheet({
   streamer,
   target,
+  fromList,
   onClose,
   isMe,
 }: {
   streamer: NearStreamer;
   target?: L.LatLng;
+  fromList?: ListedStreamer;
   onClose: () => void;
   isMe: boolean;
 }) {
   const { config, wallet, setWaiting } = useStore();
-  const [category, setCategory] = useState('cola_tienda');
-  const [description, setDescription] = useState('');
+  const [category, setCategory] = useState(fromList?.offer_category ?? 'cola_tienda');
+  const [description, setDescription] = useState(fromList ? `Quiero ver: ${fromList.offer_title}` : '');
   const [audioOnly, setAudioOnly] = useState(streamer.audio_only);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -250,7 +282,11 @@ function RequestSheet({
         <div>
           <h2 id="sheet-title">{streamer.display_name}</h2>
           <p className="muted">
-            {streamer.exact ? 'A' : 'A unos'} {String(streamer.distance_km).replace('.', ',')} km del centro del mapa
+            {fromList
+              ? [fromList.zone_label, fromList.distance_km != null ? `a unos ${String(fromList.distance_km).replace('.', ',')} km de ti` : null]
+                  .filter(Boolean)
+                  .join(', ') || 'Zona sin nombre'
+              : `${streamer.exact ? 'A' : 'A unos'} ${String(streamer.distance_km).replace('.', ',')} km del centro del mapa`}
             {streamer.rating ? ` · ${String(streamer.rating).replace('.', ',')} de 5 (${streamer.rating_count})` : ' · Sin valoraciones todavía'}
           </p>
         </div>
@@ -258,6 +294,7 @@ function RequestSheet({
           ✕
         </button>
       </div>
+      {fromList && <p className="offer">{fromList.offer_title}</p>}
       {streamer.bio && <p className="bio">{streamer.bio}</p>}
       {streamer.in_background && (
         <p className="note">Ahora está fuera de la app. Le llega un aviso y puede tardar unos segundos más en responder.</p>
@@ -292,7 +329,11 @@ function RequestSheet({
               placeholder="Ej.: la cola del mercado de 19 y B, cuánta gente hay y si ya sacaron el pollo"
             />
           </label>
-          <p className="fine">El punto que quieres ver es el centro del mapa (la cruz). Muévelo antes de pedir si hace falta.</p>
+          {fromList ? (
+            <p className="fine">Pides ver lo que ofrece en su zona. Si quieres un punto exacto, búscalo en el mapa.</p>
+          ) : (
+            <p className="fine">El punto que quieres ver es el centro del mapa (la cruz). Muévelo antes de pedir si hace falta.</p>
+          )}
           {!streamer.audio_only && (
             <label className="check">
               <input type="checkbox" checked={audioOnly} onChange={(e) => setAudioOnly(e.target.checked)} />
@@ -313,6 +354,106 @@ function RequestSheet({
             </button>
           )}
         </form>
+      )}
+    </div>
+  );
+}
+
+/** Lista «En servicio»: quién está disponible y qué ofrece. Solo barrio y distancia aproximada. */
+function ListView({ center, onPick, myId }: { center?: L.LatLng; onPick: (s: ListedStreamer) => void; myId?: string }) {
+  const { config } = useStore();
+  const [items, setItems] = useState<ListedStreamer[] | null>(null);
+  const [category, setCategory] = useState<string>('');
+  const [error, setError] = useState<string | null>(null);
+  const [me, setMe] = useState<{ lat: number; lng: number } | null>(null);
+
+  // Distancias desde donde está la persona (o, si no da permiso, desde el centro del mapa)
+  useEffect(() => {
+    navigator.geolocation?.getCurrentPosition(
+      (p) => setMe({ lat: p.coords.latitude, lng: p.coords.longitude }),
+      () => {},
+      { enableHighAccuracy: false, timeout: 10_000, maximumAge: 300_000 },
+    );
+  }, []);
+
+  useEffect(() => {
+    let stop = false;
+    const from = me ?? (center ? { lat: center.lat, lng: center.lng } : null);
+    const load = () => {
+      const qs = new URLSearchParams();
+      if (from) {
+        qs.set('lat', from.lat.toFixed(4));
+        qs.set('lng', from.lng.toFixed(4));
+      }
+      if (category) qs.set('category', category);
+      get<ListedStreamer[]>(`/api/streamers/list?${qs}`)
+        .then((r) => {
+          if (stop) return;
+          setItems(r);
+          setError(null);
+        })
+        .catch((e) => !stop && setError(e.message));
+    };
+    load();
+    const t = setInterval(load, 20_000);
+    return () => {
+      stop = true;
+      clearInterval(t);
+    };
+  }, [category, me?.lat, me?.lng]);
+
+  const cats = config?.categories ?? Object.keys(CATEGORY_LABELS);
+  return (
+    <div className="list-view">
+      <div className="chips list-filter" role="radiogroup" aria-label="Filtrar por tipo">
+        <button role="radio" aria-checked={!category} className={!category ? 'on' : ''} onClick={() => setCategory('')}>
+          Todo
+        </button>
+        {cats.map((c) => (
+          <button key={c} role="radio" aria-checked={category === c} className={category === c ? 'on' : ''} onClick={() => setCategory(c)}>
+            {CATEGORY_LABELS[c] ?? c}
+          </button>
+        ))}
+      </div>
+      {error && <p className="error">{error}</p>}
+      {items === null ? (
+        <p className="muted list-empty">Buscando quién está en servicio…</p>
+      ) : items.length === 0 ? (
+        <p className="muted list-empty">
+          {category ? 'Nadie ofrece esto ahora.' : 'Nadie en la lista ahora.'} En el mapa puede haber más gente: ahí salen todos los que están EN SERVICIO.
+        </p>
+      ) : (
+        <ul className="listed">
+          {items.map((s) => (
+            <li key={s.user_id}>
+              <button className="listed-item" onClick={() => onPick(s)} disabled={s.busy && s.user_id !== myId}>
+                <span className="listed-top">
+                  <strong>{s.display_name}</strong>
+                  <span className="listed-price">{cup(s.price_per_min_cents)}/min</span>
+                </span>
+                <span className="listed-offer">{s.offer_title}</span>
+                <span className="listed-meta muted">
+                  {[
+                    s.offer_category ? CATEGORY_LABELS[s.offer_category] : null,
+                    s.zone_label,
+                    s.distance_km != null ? `a unos ${String(s.distance_km).replace('.', ',')} km` : null,
+                    s.rating ? `${String(s.rating).replace('.', ',')} de 5` : null,
+                    s.audio_only ? 'solo audio' : null,
+                  ]
+                    .filter(Boolean)
+                    .join('. ')}
+                </span>
+                {s.busy ? (
+                  <span className="listed-state busy">Transmitiendo ahora</span>
+                ) : s.in_background ? (
+                  <span className="listed-state">Fuera de la app: puede tardar en responder</span>
+                ) : (
+                  <span className="listed-state free">Disponible</span>
+                )}
+              </button>
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   );

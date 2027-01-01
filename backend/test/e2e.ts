@@ -173,6 +173,35 @@ try {
   assert.equal(far.length, 0);
   ok('mapa: ubicación exacta por defecto; aproximada (~200 m) si el transmisor lo elige');
 
+  console.log('Apodos y lista «En servicio»');
+  assert.equal((await api('POST', '/api/auth/register', null, { phone: '52000090', password: 'clave-segura-1', display_name: 'cliente luis' })).data.error, 'apodo_en_uso');
+  assert.equal((await api('POST', '/api/auth/register', null, { phone: '52000091', password: 'clave-segura-1', display_name: 'Llama 52345678' })).status, 400);
+  assert.equal((await api('PUT', '/api/me/nick', C.token, { display_name: 'Transmisor Ana' })).data.error, 'apodo_en_uso');
+  await expectOk(api('PUT', '/api/me/nick', C.token, { display_name: 'Luisito' }));
+  await expectOk(api('PUT', '/api/me/nick', C.token, { display_name: 'Cliente Luis' }));
+  ok('apodo: único, sin teléfonos, se puede cambiar');
+
+  assert.equal((await expectOk(api('GET', '/api/streamers/list?lat=23.12&lng=-82.37', C.token))).length, 0, 'nadie sale en la lista sin elegirlo');
+  assert.equal((await api('PUT', '/api/me/streamer', S.token, { price_per_min_cents: 1000, listed: true })).data.error, 'sin_oferta');
+  assert.equal((await api('PUT', '/api/me/streamer', S.token, { price_per_min_cents: 1000, offer_title: 'show desnudo', listed: true })).data.error, 'oferta_no_permitida');
+  await expectOk(api('PUT', '/api/me/streamer', S.token, { price_per_min_cents: 1000, offer_title: 'El Malecón al atardecer', offer_category: 'turismo', listed: true }));
+  await expectOk(api('PUT', '/api/presence', S.token, { in_service: true, lat: 23.11361, lng: -82.36664, zone_label: 'Vedado' }));
+  const list = await expectOk(api('GET', '/api/streamers/list?lat=23.12&lng=-82.37', C.token));
+  assert.equal(list.length, 1);
+  assert.equal(list[0].offer_title, 'El Malecón al atardecer');
+  assert.equal(list[0].zone_label, 'Vedado');
+  assert.equal(list[0].distance_km % 0.5, 0, 'distancia redondeada a medio kilómetro');
+  assert.notEqual(list[0].approx_lat, 23.11361, 'la lista nunca da el punto exacto');
+  assert.equal(JSON.stringify(list).includes('52000001'), false, 'la lista no trae el teléfono');
+  assert.equal((await expectOk(api('GET', '/api/streamers/list?category=cola_tienda', C.token))).length, 0);
+  assert.equal((await expectOk(api('GET', '/api/streamers/list?category=turismo', C.token))).length, 1);
+  const nearListed = await expectOk(api('GET', '/api/streamers/near?lat=23.12&lng=-82.37&radius_km=3', C.token));
+  assert.equal(nearListed[0].exact, false, 'quien sale en la lista tampoco se ve exacto en el mapa');
+  await expectOk(api('PUT', '/api/me/streamer', S.token, { price_per_min_cents: 1000, listed: false }));
+  assert.equal((await expectOk(api('GET', '/api/streamers/list', C.token))).length, 0);
+  assert.equal((await expectOk(api('GET', '/api/streamers/near?lat=23.12&lng=-82.37&radius_km=3', C.token)))[0].exact, true);
+  ok('lista «En servicio»: solo quien lo elige, con su oferta, barrio y distancia aproximada');
+
   console.log('Recargas');
   const noMoney = await api('POST', '/api/requests', C.token, {
     streamer_id: S.user.id, category: 'cola_tienda', description: 'Ver la cola de la tienda de 23 y 12',
@@ -556,7 +585,7 @@ try {
 
   const regIp = '198.51.100.9';
   const reg = (n: number, xff = regIp) =>
-    api('POST', '/api/auth/register', undefined, { phone: `5400${n}000`, password: 'clave-segura-1', display_name: 'Prueba' }, ipHeaders(xff));
+    api('POST', '/api/auth/register', undefined, { phone: `5400${n}000`, password: 'clave-segura-1', display_name: `Prueba ${n}` }, ipHeaders(xff));
   for (let i = 0; i < 5; i++) assert.equal((await reg(i)).status, 200);
   assert.equal((await reg(6)).status, 429);
   assert.equal((await reg(7, `8.8.8.8, ${regIp}`)).status, 429, 'inventar una IP delante no sirve');

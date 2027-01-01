@@ -51,9 +51,23 @@ export default function Login() {
 
         {mode === 'register' && (
           <label>
-            Tu nombre
-            <input value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" required minLength={2} maxLength={60} placeholder="Como te verán los demás" />
+            Tu apodo
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              autoComplete="nickname"
+              required
+              minLength={3}
+              maxLength={24}
+              placeholder="Ej.: Pepe del Vedado"
+              aria-describedby="nick-hint"
+            />
           </label>
+        )}
+        {mode === 'register' && (
+          <p id="nick-hint" className="muted small">
+            Así te verán los demás. No pongas tu nombre real ni tu número.
+          </p>
         )}
         <label>
           Teléfono

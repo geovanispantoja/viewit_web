@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { get, post } from '../api';
+import { get, post, put } from '../api';
 import { cup, LEDGER_LABELS, STATUS_LABELS, toCents, usd, when } from '../format';
 import { useBus, useStore } from '../store';
 
@@ -133,9 +133,11 @@ export default function Wallet() {
         </section>
       )}
 
+      <NickCard />
+
       <section className="account">
         <p className="muted">
-          {user?.display_name}, {user?.phone}. <a href="#/reglas">Reglas de uso</a>
+          Tu teléfono: {user?.phone}. Solo lo ve el administrador. <a href="#/reglas">Reglas de uso</a>
         </p>
         <button className="btn btn-ghost" onClick={logout}>
           Cerrar sesión
@@ -326,5 +328,58 @@ function WithdrawalRow({ w, onChange }: { w: any; onChange: () => void }) {
         </form>
       )}
     </li>
+  );
+}
+
+/** El apodo es lo único que ven los demás: ni el nombre real ni el teléfono. */
+function NickCard() {
+  const { user, refreshMe, toast } = useStore();
+  const [editing, setEditing] = useState(false);
+  const [nick, setNick] = useState(user?.display_name ?? '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await put('/api/me/nick', { display_name: nick });
+      await refreshMe();
+      setEditing(false);
+      toast('Apodo cambiado.');
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="card">
+      <div className="row between">
+        <h2>Tu apodo: {user?.display_name}</h2>
+        {!editing && (
+          <button className="btn btn-ghost" onClick={() => { setNick(user?.display_name ?? ''); setEditing(true); }}>
+            Cambiar
+          </button>
+        )}
+      </div>
+      <p className="muted small">Es lo único que ven los demás. Si es tu nombre real, cámbialo por un apodo.</p>
+      {editing && (
+        <form className="stack" onSubmit={save}>
+          <input value={nick} onChange={(e) => setNick(e.target.value)} minLength={3} maxLength={24} required aria-label="Apodo nuevo" autoComplete="nickname" />
+          {error && <p className="error" role="alert">{error}</p>}
+          <div className="row">
+            <button type="button" className="btn btn-ghost grow" onClick={() => setEditing(false)}>
+              Cancelar
+            </button>
+            <button className="btn btn-primary grow" disabled={busy}>
+              {busy ? 'Guardando…' : 'Guardar apodo'}
+            </button>
+          </div>
+        </form>
+      )}
+    </section>
   );
 }
