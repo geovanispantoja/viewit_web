@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { io, type Socket } from 'socket.io-client';
+import { zoneFor } from './zone';
 import { hasNativePedidos, isNative, nativeNotify, startNativeLocation, startNativePedidos, stopNativeLocation, stopNativePedidos } from './native';
 import { pushState, type PushState } from './push';
 import {
@@ -99,6 +100,8 @@ interface Service {
   lastSent: number | null;
   error: string | null;
   position: { lat: number; lng: number; accuracy: number } | null;
+  /** Barrio donde estás, tal como sale en la lista «En servicio» */
+  zone: string | null;
 }
 interface Store {
   user: User | null;
@@ -160,6 +163,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     lastSent: null,
     error: null,
     position: null,
+    zone: null,
   });
 
   const socketRef = useRef<Socket | null>(null);
@@ -198,6 +202,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     // En la app sí: el GPS sigue y cada envío trae el pedido pendiente, si lo hay.
     if (!p || !s.on || (hidden && !isNative)) return;
     lastSendRef.current = Date.now();
+    const zone = zoneFor(p.lat, p.lng, (label) => setService((x) => ({ ...x, zone: label })));
     try {
       const r = await put<{ pending_request?: RequestRow | null }>('/api/presence', {
         in_service: true,
@@ -205,6 +210,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         lng: p.lng,
         accuracy_m: Math.round(p.accuracy),
         audio_only: s.audioOnly,
+        ...(zone ? { zone_label: zone } : {}),
         ...(isNative ? { native: true, background: hidden } : {}),
       });
       setService((x) => ({ ...x, lastSent: Date.now(), error: null }));

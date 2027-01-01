@@ -3,7 +3,7 @@ import { post, put } from '../api';
 import { disablePush, enablePush } from '../push';
 import { askBatteryExemption, batteryRestricted, hasNativePedidos, isNative } from '../native';
 import { REMINDER, REMINDER_SHORT } from '../rules';
-import { cup, toCents } from '../format';
+import { CATEGORY_LABELS, cup, toCents } from '../format';
 import { useStore } from '../store';
 
 export default function Streamer() {
@@ -76,6 +76,8 @@ export default function Streamer() {
           Solo ofrezco audio (sin cámara)
         </label>
       </section>
+
+      <OfferCard />
 
       <PushCard />
 
@@ -327,6 +329,78 @@ function NativePushCard() {
       ) : (
         <p>Los avisos llegan solos mientras estés EN SERVICIO, aunque uses otras apps o bloquees el teléfono.</p>
       )}
+    </section>
+  );
+}
+
+/** Qué ofrece el transmisor y si quiere salir en la lista «En servicio». */
+function OfferCard() {
+  const { user, config, service, refreshMe, toast } = useStore();
+  const sp = user?.streamer;
+  const [title, setTitle] = useState(sp?.offer_title ?? '');
+  const [category, setCategory] = useState(sp?.offer_category ?? 'turismo');
+  const [listed, setListed] = useState(!!sp?.listed);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!sp) return null;
+  const changed = title !== (sp.offer_title ?? '') || category !== (sp.offer_category ?? 'turismo') || listed !== !!sp.listed;
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await put('/api/me/streamer', {
+        price_per_min_cents: sp!.price_per_min_cents,
+        offer_title: title.trim(),
+        offer_category: category,
+        listed,
+      });
+      await refreshMe();
+      toast(listed ? 'Listo. Sales en la lista mientras estés EN SERVICIO.' : 'Guardado. No sales en la lista.');
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="card">
+      <h2>Salir en la lista «En servicio»</h2>
+      <p className="muted small">
+        Los clientes ven una lista de quién está EN SERVICIO y qué ofrece, además del mapa. En la lista solo se ve tu apodo ({user?.display_name}), tu
+        barrio y la distancia aproximada. Si sales en la lista, en el mapa tampoco se ve tu punto exacto.
+      </p>
+      <form className="stack" onSubmit={save}>
+        <label>
+          ¿Qué ofreces ahora?
+          <input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={80} placeholder="Ej.: el Malecón al atardecer, la feria de 17 y K" />
+        </label>
+        <label>
+          Tipo
+          <select value={category} onChange={(e) => setCategory(e.target.value)}>
+            {(config?.categories ?? Object.keys(CATEGORY_LABELS)).map((c) => (
+              <option key={c} value={c}>
+                {CATEGORY_LABELS[c] ?? c}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={listed} onChange={(e) => setListed(e.target.checked)} />
+          Quiero salir en la lista
+        </label>
+        {listed && service.on && (
+          <p className="fine">Se te ve en: {service.zone ?? 'calculando tu barrio…'}</p>
+        )}
+        {error && <p className="error" role="alert">{error}</p>}
+        {changed && (
+          <button className="btn btn-primary" disabled={busy}>
+            {busy ? 'Guardando…' : 'Guardar'}
+          </button>
+        )}
+      </form>
     </section>
   );
 }

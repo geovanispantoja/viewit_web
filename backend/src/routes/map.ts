@@ -28,6 +28,8 @@ export default async function mapRoutes(app: FastifyInstance) {
         background: z.boolean().optional(),
         // true: viene de la app Android (GPS en segundo plano con notificación fija)
         native: z.boolean().optional(),
+        // Barrio o zona que calculó el teléfono (para la lista; nunca el punto exacto)
+        zone_label: z.string().trim().max(60).optional(),
       }),
       req.body,
     );
@@ -36,15 +38,27 @@ export default async function mapRoutes(app: FastifyInstance) {
       if (!sp) throw new HttpError(409, 'sin_perfil', 'Primero pon tu precio por minuto en tu perfil de transmisor');
     }
     const row = await one(
-      `INSERT INTO presence (user_id, in_service, lat, lng, accuracy_m, audio_only, updated_at, background_until, native)
-       VALUES ($1,$2,$3,$4,$5,COALESCE($6,false),now(), CASE WHEN $7 THEN now() + make_interval(mins => $8) END, $9)
+      `INSERT INTO presence (user_id, in_service, lat, lng, accuracy_m, audio_only, updated_at, background_until, native, zone_label)
+       VALUES ($1,$2,$3,$4,$5,COALESCE($6,false),now(), CASE WHEN $7 THEN now() + make_interval(mins => $8) END, $9, $10)
        ON CONFLICT (user_id) DO UPDATE SET
          in_service = EXCLUDED.in_service, lat = EXCLUDED.lat, lng = EXCLUDED.lng,
          accuracy_m = EXCLUDED.accuracy_m, audio_only = COALESCE($6, presence.audio_only), updated_at = now(),
-         background_until = EXCLUDED.background_until, native = EXCLUDED.native
+         background_until = EXCLUDED.background_until, native = EXCLUDED.native,
+         zone_label = COALESCE($10, presence.zone_label)
        RETURNING in_service, audio_only, updated_at, background_until, native,
          EXISTS (SELECT 1 FROM push_subscriptions WHERE user_id = $1) AS has_push`,
-      [req.user.id, b.in_service, b.lat, b.lng, b.accuracy_m ?? null, b.audio_only ?? null, !!b.background, BACKGROUND_MAX_MIN, !!b.native],
+      [
+        req.user.id,
+        b.in_service,
+        b.lat,
+        b.lng,
+        b.accuracy_m ?? null,
+        b.audio_only ?? null,
+        !!b.background,
+        BACKGROUND_MAX_MIN,
+        !!b.native,
+        b.zone_label || null,
+      ],
     );
     // La app en segundo plano puede perder el socket: cada envío de GPS trae el pedido pendiente, si lo hay
     const pending = await one(
@@ -106,7 +120,7 @@ export default async function mapRoutes(app: FastifyInstance) {
       `WITH c AS (
          SELECT pr.user_id, pr.lat, pr.lng, pr.audio_only, u.display_name,
                 COALESCE(pr.background_until > now(), false) AS in_background,
-                sp.price_per_min_cents, sp.rating_sum, sp.rating_count, sp.bio, sp.show_exact,
+                sp.price_per_min_cents, sp.rating_sum, sp.rating_count, sp.bio, (sp.show_exact AND NOT sp.listed) AS show_exact,
                 2 * 6371 * asin(sqrt(
                   power(sin(radians(pr.lat - $1) / 2), 2) +
                   cos(radians($1)) * cos(radians(pr.lat)) * power(sin(radians(pr.lng - $2) / 2), 2)
@@ -129,6 +143,7 @@ export default async function mapRoutes(app: FastifyInstance) {
       user_id: r.user_id,
       display_name: r.display_name,
       // Ubicación exacta, salvo que el transmisor haya elegido verse aproximado (~200 m)
+      // o salga en la lista «En servicio» (ahí todos lo ven, así que nunca exacto)
       exact: r.show_exact,
       approx_lat: r.show_exact ? r.lat : fuzz(r.lat),
       approx_lng: r.show_exact ? r.lng : fuzz(r.lng),
@@ -141,4 +156,67 @@ export default async function mapRoutes(app: FastifyInstance) {
       bio: r.bio,
     }));
   });
+
+  /**
+   * Lista «En servicio»: los transmisores que eligieron salir en ella, con lo que ofrecen.
+   * Solo zona (barrio) y distancia redondeada a medio kilómetro: nunca el punto exacto.
+   */
+  app.get('/api/streamers/list', { preHandler: requireUser }, async (req) => {
+    const p = parse(
+      z.object({
+        lat: z.coerce.number().pipe(lat).optional(),
+        lng: z.coerce.number().pipe(lng).optional(),
+        category: z.string().max(40).optional(),
+      }),
+      req.query,
+    );
+    const rows = await q(
+      `SELECT pr.user_id, pr.lat, pr.lng, pr.audio_only, pr.zone_label, u.display_name,
+              COALESCE(pr.background_until > now(), false) AS in_background,
+              sp.price_per_min_cents, sp.rating_sum, sp.rating_count, sp.bio, sp.offer_title, sp.offer_category,
+              EXISTS (SELECT 1 FROM sessions s WHERE s.streamer_id = pr.user_id AND s.status IN ('waiting','live'))
+                OR EXISTS (SELECT 1 FROM requests r WHERE r.streamer_id = pr.user_id AND r.status = 'pending') AS busy
+         FROM presence pr
+         JOIN users u ON u.id = pr.user_id AND NOT u.is_banned
+         JOIN streamer_profiles sp ON sp.user_id = pr.user_id AND sp.listed AND sp.offer_title IS NOT NULL
+        WHERE pr.in_service
+          AND ${PRESENCE_AVAILABLE('pr', '$1')}
+          AND ($2::text IS NULL OR sp.offer_category = $2)
+        ORDER BY pr.updated_at DESC
+        LIMIT 200`,
+      [config.presenceStaleSec, p.category ?? null],
+    );
+    const out = rows.map((r) => {
+      const aLat = fuzz(r.lat, 0.004);
+      const aLng = fuzz(r.lng, 0.004);
+      const km = p.lat != null && p.lng != null ? haversineKm(p.lat, p.lng, aLat, aLng) : null;
+      return {
+        user_id: r.user_id,
+        display_name: r.display_name,
+        offer_title: r.offer_title,
+        offer_category: r.offer_category,
+        zone_label: r.zone_label,
+        exact: false,
+        approx_lat: aLat,
+        approx_lng: aLng,
+        distance_km: km == null ? null : Math.max(0.5, Math.round(km * 2) / 2),
+        price_per_min_cents: r.price_per_min_cents,
+        audio_only: r.audio_only,
+        in_background: r.in_background,
+        busy: r.busy, // transmitiendo o con un pedido esperando
+        rating: r.rating_count ? Math.round((r.rating_sum / r.rating_count) * 10) / 10 : null,
+        rating_count: r.rating_count,
+        bio: r.bio,
+      };
+    });
+    // Libres primero; dentro de eso, los más cercanos
+    out.sort((a, b) => Number(a.busy) - Number(b.busy) || (a.distance_km ?? 0) - (b.distance_km ?? 0));
+    return out;
+  });
+}
+
+function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number) {
+  const r = (d: number) => (d * Math.PI) / 180;
+  const a = Math.sin(r(lat2 - lat1) / 2) ** 2 + Math.cos(r(lat1)) * Math.cos(r(lat2)) * Math.sin(r(lng2 - lng1) / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.sqrt(a));
 }
