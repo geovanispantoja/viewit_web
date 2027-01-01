@@ -496,7 +496,7 @@ blockquote {
 }
 .search-results {
   position: absolute;
-  top: 54px;
+  top: calc(100% + 6px);
   left: 0;
   right: 0;
   list-style: none;
@@ -1571,13 +1571,31 @@ blockquote {
 }
 
 /* Mapa o lista «En servicio» */
-.view-switch {
+.map-top {
   position: absolute;
-  top: calc(64px + var(--safe-t, 0px));
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 500;
+  top: 10px;
+  left: 10px;
+  right: 10px;
+  z-index: 800;
   display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  pointer-events: none;
+}
+.map-top > * {
+  pointer-events: auto;
+}
+.map-top .search {
+  position: relative;
+  top: auto;
+  left: auto;
+  right: auto;
+}
+.view-switch {
+  align-self: center;
+  display: flex;
+  max-width: 100%;
   background: #fff;
   border-radius: 999px;
   padding: 3px;
@@ -1591,6 +1609,7 @@ blockquote {
   padding: 8px 16px;
   border-radius: 999px;
   min-height: 38px;
+  white-space: nowrap;
 }
 .view-switch button[aria-selected='true'] {
   background: var(--ink);
@@ -1602,7 +1621,16 @@ blockquote {
   z-index: 450;
   background: var(--paper);
   overflow-y: auto;
-  padding: calc(112px + var(--safe-t, 0px)) 12px 16px;
+  padding: 10px 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.list-view .view-switch {
+  flex-shrink: 0;
+}
+.list-view .listed {
+  margin-top: 0;
 }
 .map-page.view-lista .crosshair,
 .map-page.view-lista .fab-locate,

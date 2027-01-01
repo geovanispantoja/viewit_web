@@ -1,5 +1,5 @@
 import L from 'leaflet';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { get, post, type ListedStreamer, type NearStreamer, type RequestRow } from '../api';
 import { CATEGORY_LABELS, cup } from '../format';
 import { navigate, useStore } from '../store';
@@ -124,15 +124,11 @@ export default function MapPage() {
 
   return (
     <div className={`map-page view-${view}`}>
-      <div className="view-switch" role="tablist" aria-label="Cómo ver a los transmisores">
-        <button role="tab" aria-selected={view === 'mapa'} onClick={() => changeView('mapa')}>
-          Mapa
-        </button>
-        <button role="tab" aria-selected={view === 'lista'} onClick={() => changeView('lista')}>
-          En servicio
-        </button>
-      </div>
-      {view === 'lista' && <ListView center={map.current?.getCenter()} onPick={setFromList} myId={user?.id} />}
+      {view === 'lista' && (
+        <ListView center={map.current?.getCenter()} onPick={setFromList} myId={user?.id}>
+          <ViewSwitch view={view} onChange={changeView} />
+        </ListView>
+      )}
       {fromList && (
         <RequestSheet
           streamer={{ ...fromList, distance_km: fromList.distance_km ?? 0 }}
@@ -144,7 +140,12 @@ export default function MapPage() {
       )}
       <div ref={box} className="map" />
       <div className="crosshair" aria-hidden="true" />
-      <PlaceSearch onPick={(lat, lng) => map.current?.setView([lat, lng], 16)} />
+      {view === 'mapa' && (
+        <div className="map-top">
+          <ViewSwitch view={view} onChange={changeView} />
+          <PlaceSearch onPick={(lat, lng) => map.current?.setView([lat, lng], 16)} />
+        </div>
+      )}
       <button className="fab fab-locate" onClick={locateMe} aria-label="Ir a mi ubicación" hidden={!!selected}>
         <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
           <path fill="currentColor" d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zm9 3h-2.1A7 7 0 0 0 13 5.1V3h-2v2.1A7 7 0 0 0 5.1 11H3v2h2.1a7 7 0 0 0 5.9 5.9V21h2v-2.1a7 7 0 0 0 5.9-5.9H21v-2zm-9 6a5 5 0 1 1 0-10 5 5 0 0 1 0 10z" />
@@ -360,7 +361,17 @@ function RequestSheet({
 }
 
 /** Lista «En servicio»: quién está disponible y qué ofrece. Solo barrio y distancia aproximada. */
-function ListView({ center, onPick, myId }: { center?: L.LatLng; onPick: (s: ListedStreamer) => void; myId?: string }) {
+function ListView({
+  center,
+  onPick,
+  myId,
+  children,
+}: {
+  center?: L.LatLng;
+  onPick: (s: ListedStreamer) => void;
+  myId?: string;
+  children?: ReactNode;
+}) {
   const { config } = useStore();
   const [items, setItems] = useState<ListedStreamer[] | null>(null);
   const [category, setCategory] = useState<string>('');
@@ -405,6 +416,7 @@ function ListView({ center, onPick, myId }: { center?: L.LatLng; onPick: (s: Lis
   const cats = config?.categories ?? Object.keys(CATEGORY_LABELS);
   return (
     <div className="list-view">
+      {children}
       <div className="chips list-filter" role="radiogroup" aria-label="Filtrar por tipo">
         <button role="radio" aria-checked={!category} className={!category ? 'on' : ''} onClick={() => setCategory('')}>
           Todo
@@ -455,6 +467,20 @@ function ListView({ center, onPick, myId }: { center?: L.LatLng; onPick: (s: Lis
           ))}
         </ul>
       )}
+    </div>
+  );
+}
+
+/** Selector Mapa / En servicio. Va en el flujo normal: con letra grande no se encima con nada. */
+function ViewSwitch({ view, onChange }: { view: 'mapa' | 'lista'; onChange: (v: 'mapa' | 'lista') => void }) {
+  return (
+    <div className="view-switch" role="tablist" aria-label="Cómo ver a los transmisores">
+      <button role="tab" aria-selected={view === 'mapa'} onClick={() => onChange('mapa')}>
+        Mapa
+      </button>
+      <button role="tab" aria-selected={view === 'lista'} onClick={() => onChange('lista')}>
+        En servicio
+      </button>
     </div>
   );
 }
